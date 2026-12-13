@@ -1,0 +1,29 @@
+{
+  "response_type": "ephemeral",
+  "replace_original": false,
+  "text": "Link your Slack account to your factory account first. Then try again.",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Link your Slack account to your factory account first. Then try again."
+      }
+    },
+    {
+      "type": "actions",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Link your account"
+          },
+          "url": "http://localhost:56492/account#linked-accounts",
+          "action_id": "factory:link",
+          "style": "primary"
+        }
+      ]
+    }
+  ]
+}

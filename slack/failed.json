@@ -1,0 +1,63 @@
+{
+  "text": "❌ Add a dark mode: The job failed.",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "❌ Add a dark mode",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*Failed:* The job failed."
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "acme/web · Claude Code · d-abc"
+        }
+      ]
+    },
+    {
+      "type": "actions",
+      "block_id": "3609bbc79fb5275a",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Retry"
+          },
+          "action_id": "inbox:retry_job",
+          "value": "retry_job",
+          "style": "primary"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Dismiss"
+          },
+          "action_id": "inbox:dismiss",
+          "value": "dismiss"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open in dashboard"
+          },
+          "action_id": "factory:open",
+          "url": "https://factory.example/jobs/slack%3Acmd%2F3.4.cd"
+        }
+      ]
+    }
+  ]
+}

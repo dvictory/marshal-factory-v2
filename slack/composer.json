@@ -1,0 +1,77 @@
+{
+  "response_type": "ephemeral",
+  "replace_original": false,
+  "text": "File a job for the factory.",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "File a job for the factory."
+      }
+    },
+    {
+      "type": "input",
+      "block_id": "task",
+      "label": {
+        "type": "plain_text",
+        "text": "Task"
+      },
+      "element": {
+        "type": "plain_text_input",
+        "action_id": "task",
+        "multiline": true,
+        "max_length": 3000,
+        "initial_value": "Fix the flaky login test"
+      }
+    },
+    {
+      "type": "input",
+      "block_id": "repo",
+      "label": {
+        "type": "plain_text",
+        "text": "Repository"
+      },
+      "element": {
+        "type": "static_select",
+        "action_id": "repo",
+        "placeholder": {
+          "type": "plain_text",
+          "text": "Pick a repository"
+        },
+        "options": [
+          {
+            "text": {
+              "type": "plain_text",
+              "text": "acme/verify-slack"
+            },
+            "value": "acme/verify-slack"
+          },
+          {
+            "text": {
+              "type": "plain_text",
+              "text": "ski043/marshal-factory-demo"
+            },
+            "value": "ski043/marshal-factory-demo"
+          }
+        ]
+      }
+    },
+    {
+      "type": "actions",
+      "block_id": "file",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "File"
+          },
+          "action_id": "factory:file",
+          "value": "cmd/1797152873426.1001.22659e7243d36c7f",
+          "style": "primary"
+        }
+      ]
+    }
+  ]
+}

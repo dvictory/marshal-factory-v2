@@ -1,0 +1,85 @@
+{
+  "text": "❓ Fix the flaky login test: Should the retry live in the test helper or in the client?\n1. Test helper\n2. Client",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "❓ Fix the flaky login test",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*Question:* Should the retry live in the test helper or in the client?\n1. Test helper\n2. Client"
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "acme/web · Claude Code · d-abc"
+        }
+      ]
+    },
+    {
+      "type": "input",
+      "block_id": "9628c44a65ede214:answer",
+      "dispatch_action": true,
+      "label": {
+        "type": "plain_text",
+        "text": "Or write an answer"
+      },
+      "element": {
+        "type": "plain_text_input",
+        "action_id": "inbox:answer",
+        "max_length": 3000,
+        "placeholder": {
+          "type": "plain_text",
+          "text": "Type and press Enter"
+        },
+        "dispatch_action_config": {
+          "trigger_actions_on": [
+            "on_enter_pressed"
+          ]
+        }
+      }
+    },
+    {
+      "type": "actions",
+      "block_id": "9628c44a65ede214",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "1. Test helper"
+          },
+          "action_id": "inbox:answer:0",
+          "value": "0"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "2. Client"
+          },
+          "action_id": "inbox:answer:1",
+          "value": "1"
+        },
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open in dashboard"
+          },
+          "action_id": "factory:open",
+          "url": "https://factory.example/jobs/slack%3Acmd%2F1.2.ab"
+        }
+      ]
+    }
+  ]
+}

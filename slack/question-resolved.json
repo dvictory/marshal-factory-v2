@@ -1,0 +1,44 @@
+{
+  "text": "❓ Fix the flaky login test: ✅ Answered",
+  "blocks": [
+    {
+      "type": "header",
+      "text": {
+        "type": "plain_text",
+        "text": "❓ Fix the flaky login test",
+        "emoji": true
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "*✅ Answered*"
+      }
+    },
+    {
+      "type": "context",
+      "elements": [
+        {
+          "type": "mrkdwn",
+          "text": "acme/web · Claude Code · d-abc"
+        }
+      ]
+    },
+    {
+      "type": "actions",
+      "block_id": "9628c44a65ede214",
+      "elements": [
+        {
+          "type": "button",
+          "text": {
+            "type": "plain_text",
+            "text": "Open in dashboard"
+          },
+          "action_id": "factory:open",
+          "url": "https://factory.example/jobs/slack%3Acmd%2F1.2.ab"
+        }
+      ]
+    }
+  ]
+}
