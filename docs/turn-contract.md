@@ -1,5 +1,16 @@
 # The turn contract: Phase 1 steps 4 to 7 (synthesis)
 
+> This contract was written and first measured on Render. The factory now runs on its own host ([architecture §10](architecture.md#10-deployment-deploy)), behind the same `SandboxApi` and `TaskStarter` seams, so the contract holds as written. Read the platform's names in the step logs and tables below like this:
+>
+> | Written then | Now |
+> |---|---|
+> | Render Workflows, a Workflow task, a task run | The queue in Postgres (`task_runs`) and `factory-worker`, which runs each attempt in its own process |
+> | `startTask`, `getTaskRun`, `DELETE /task-runs/{id}` | `enqueueTask`, `loadTaskRun` and `cancelTaskRun` in `packages/db/src/task-queue.ts`, behind `pgTasks` |
+> | `render workflows dev` | `bun apps/workflows/src/dev/local.ts` |
+> | Render Sandbox | An Incus instance on ZFS (`packages/sandbox/src/incus`) |
+> | Suspension freezes processes | Suspension **stops** the instance. Its disk survives and its processes do not, so a driver still running then reads as lost and its turn ends `failed_lost` |
+> | `render.yaml` | `deploy/` |
+
 One line: **the turn stream in Postgres is the only cursor.** The driver numbers every line of its log (`seq` 1, 2, 3, …). The ingester stores line `seq` on stream `turn:<turnId>` at stream version `seq`, so a duplicate hits an idempotency key and a gap hits a version fence. A retried or second task asks the database for the stream head and follows from there. The task is a pure step machine over facts, and every side effect has its fact on the attempt stream before or after it, as the table in §4.2 says.
 
 Grounded in `main` at `72d9bb5` plus step 3 on `phase-1-sandbox` (`bbbff0b`): `packages/sandbox/src/{client,api,base-snapshot}.ts`, `packages/sandbox/provision/base.sh`, `packages/core/src/{ids,stages,turns,branch}.ts`, `packages/db/src/{store,read,streams,catalog,projections,schema,base-snapshots}.ts`, `packages/testing/src/sandbox.ts`, `apps/workflows/src/{index,base-snapshot}.ts`, `@renderinc/sdk` 1.10.0 type declarations, `docs/architecture.md`, `docs/spikes/02-live-results.md`, and the S4 measurements from 2026-11-24.
@@ -398,8 +409,8 @@ export const FOLLOW_SEGMENT_MS = 10 * 60_000;
 **Why bounded segments.**
 
 - The remote follower exits at `--max-ms`, and the host reattaches at once. Reattach is therefore the normal path every 10 minutes, not a crash-only path.
-- An unknown Render cap on exec length only adds a reattach.
-- A killed task leaves at most one orphaned follower. That follower keeps the sandbox awake for at most 10 more minutes, plus the 15-minute idle timeout, which is far longer than Render's retry backoff (5 + 10 + … ≤ 315 s).
+- A dropped exec stream only adds a reattach.
+- A killed task leaves at most one orphaned follower. That follower keeps the sandbox awake for at most 10 more minutes, plus the 15-minute idle timeout, which is far longer than the queue's retry backoff (5 + 10 + … ≤ 315 s).
 - The client `timeoutMs` is `FOLLOW_SEGMENT_MS + 60 s`.
 
 ### 3. The driver (in the sandbox)
@@ -668,20 +679,20 @@ export async function loadTurnProgress(db: Queryable, turn: TurnId): Promise<Tur
 | `start_turn` | (prepared) | `host.putInput(turn, inputOf(p))`, same bytes every time | `turn.started { run_id, sandbox_id, deadline = now + TURN_DEADLINE }`, key `turn-started:<turn>` | the upload converges, and the fact is fenced |
 | `follow` | `turn.started` | `host.start` (idempotent), then follow segments. The driver starts here | per line: `turn:<t>` rows and stage effects, in the same transaction | the stream head is the cursor, and the claim is `link(2)` |
 | `end_turn` | | a best-effort `host.reap` first for any end but `sandbox_gone`; a reap that fails is logged and never keeps the turn open | `turn.ended { outcome, last_seq, cost_usd }`, key `turn-ended:<turn>`, plus `moveStage(failed)` when `OUTCOMES[o].failsJobWith` is set | the key returns the first. Effects run only when the row was inserted |
-| `dispatch_pr` | none | `tasks.start("openPr", [{ job, attempt, turn_id, request_seq }], "openPr:<turn>")` | `pr.dispatched { request_seq, run_id }`, key `pr-dispatched:<turn>` | Render dedupes the key and returns the first run. The fact stops the step from being chosen again |
+| `dispatch_pr` | none | `tasks.start("openPr", [{ job, attempt, turn_id, request_seq }], "openPr:<turn>")` | `pr.dispatched { request_seq, run_id }`, key `pr-dispatched:<turn>` | The queue dedupes the key and returns the first run. The fact stops the step from being chosen again |
 
 `dispatch_pr` is the one step whose fact comes *after* its side effect. With the fact first, a crash would leave the turn dispatched with no run, and the step would never be chosen again. The idempotency key makes the side effect safe to repeat, and the run id it returns is the fact's payload.
 
 The other facts come *before* their side effects. For example, the sandbox name is stored before create (prd §6.1: "its id is stored on the job before it is created").
 
-**Setup.** The recipe is pinned at `reserve_sandbox`, before the sandbox exists, because Render sets a sandbox's network policy only at create: `jobPolicy` adds `recipeEgress(pinned recipe)` to the allow-list. Every sandbox of an attempt is named `sandboxNameOf(job, attempt)`, so a later turn or a crash adoption reuses one created under the same pin, and a new attempt pins again. Before any `apt-get`, the script moves Debian's sources to `https://deb.debian.org`, since the allow-list is HTTPS only. The log, the script, the lock and the exit code stay under the root-only factory directory, which the agent cannot read. A setup that exits nonzero, or that cannot run or leaves a secret behind, records its fact, then `end_turn(failed_setup)` fails the job (`turn_failed`), with no retry and no agent started. The job page shows the step and the excerpt, and the Inbox failure item shows the step and, when setup ran, the exit code. Architecture §5.7 says how the repo's secrets reach setup commands and nothing else.
+**Setup.** The recipe is pinned at `reserve_sandbox`, before the sandbox exists, because a sandbox's network policy is set only at create: `jobPolicy` adds `recipeEgress(pinned recipe)` to the allow-list. Every sandbox of an attempt is named `sandboxNameOf(job, attempt)`, so a later turn or a crash adoption reuses one created under the same pin, and a new attempt pins again. Before any `apt-get`, the script moves Debian's sources to `https://deb.debian.org`, since the allow-list is HTTPS only. The log, the script, the lock and the exit code stay under the root-only factory directory, which the agent cannot read. A setup that exits nonzero, or that cannot run or leaves a secret behind, records its fact, then `end_turn(failed_setup)` fails the job (`turn_failed`), with no retry and no agent started. The job page shows the step and the excerpt, and the Inbox failure item shows the step and, when setup ran, the exit code. Architecture §5.7 says how the repo's secrets reach setup commands and nothing else.
 
 **Job sandbox spec.**
 
 - `source`: the newest ready `warm_snapshots` row for the job's repo and pinned recipe on `baseProvision().hash` (architecture §5.7), else the newest ready `base_snapshots` row for `baseProvision().hash`. If there is none, the turn ends `failed_start` with the notice "no base snapshot; run buildBaseSnapshot".
 - `networkPolicy` is an allow-list: the model proxy's host (the web service's public URL, architecture §10), `registry.npmjs.org`, `github.com`, `codeload.github.com`.
 - `env`: none. The job sandbox gets no env, and `SandboxClient.create` leaves an empty `env` out of the request. No model key enters the sandbox (architecture §8).
-- `idleTimeoutSeconds` 900; `timeoutSeconds` 30 days (`JOB_SANDBOX_TIMEOUT_SECONDS`), the most Render allows by default (`invalid_timeout_seconds` above the workspace maximum, 2592000). Later turns of the same attempt reuse the sandbox after waits at `waiting` or `pr` of any length, and a sandbox that expires takes its workspace and any unlanded `factory/` commits with it. Without an explicit value, a sandbox created from the base snapshot inherits the builder sandbox's timeout. A turn whose outcome ends the job (`OUTCOMES[o].failsJobWith`) terminates its sandbox when runTurn returns, unless the run keeps it (`keepSandbox`, which `smokeTurn` sets so `auditTurn` can read it). A turn with a PR result keeps its sandbox for the attempt's later turns until the timeout.
+- `idleTimeoutSeconds` 900; `timeoutSeconds` 30 days (`JOB_SANDBOX_TIMEOUT_SECONDS`), after which the janitor deletes the sandbox. Later turns of the same attempt reuse the sandbox after waits at `waiting` or `pr` of any length, and a sandbox that expires takes its workspace and any unlanded `factory/` commits with it. Without an explicit value, a sandbox created from the base snapshot inherits the builder sandbox's timeout. A turn whose outcome ends the job (`OUTCOMES[o].failsJobWith`) terminates its sandbox when runTurn returns, unless the run keeps it (`keepSandbox`, which `smokeTurn` sets so `auditTurn` can read it). A turn with a PR result keeps its sandbox for the attempt's later turns until the timeout.
 - `sandboxNameOf(job, attempt)` is `fx-` plus 24 base32 characters of `sha256(job#attempt)`.
 
 **Workspace modes.**
@@ -783,33 +794,33 @@ export async function dispatchTurn(db: Db, tasks: TaskStarter, turn: TurnId, gen
 export async function reviveTurn(db: Db, tasks: TaskStarter, turn: TurnId): Promise<"done" | "alive" | { dispatched: number }>;
 ```
 
-The Render adapter (`renderTasks(apiKey)`: it resolves the workflow slug once through the Render API and maps `getTaskRun` statuses) lives in each app's `services.ts`. It is five lines.
+The adapter is `pgTasks(db)` in `packages/db/src/task-queue.ts`, shared by the web app and the worker.
 
-`reviveTurn` makes the design correct whether or not Render retries a killed process. A crash leaves facts, and the next run converges from them. Liveness then comes from one of these:
+`reviveTurn` makes the design correct whether or not the queue retries a killed process. A crash leaves facts, and the next run converges from them. Liveness then comes from one of these:
 
-- a Render retry, if Render retries killed processes (measured in step 5);
+- a queue retry: an attempt that dies is retried after its backoff, and one whose worker died is retried once its lease expires;
 - `reviveTurn`, called by the job page's **Resume** button (step 6, shown when the turn is not terminal and its run is terminal) and by the `reviveTurn` ops task;
-- later, the reconcile cron.
+- the reconcile tick, through `advanceJob`.
 
-A cancelled run (`DELETE /task-runs/{id}`) takes the same path.
+A cancelled run is not retried, and takes the same path.
 
 #### 4.4a Failures and the last attempt (`apps/workflows/src/failure.ts`)
 
-A step that throws is classified once, from what the Render and GitHub adapters throw:
+A step that throws is classified once, from what the sandbox and GitHub adapters throw:
 
 | Failure | From | runTurn | openPr |
 |---|---|---|---|
-| `transient` | Render 408, 429, 5xx; GitHub 403, 409, 422, 429, 5xx; a timeout (`CallTimedOut`), a dropped connection, anything unrecognized | rethrow, so Render retries the attempt; on the last attempt, give up as below | rethrow; on the last attempt, record `pr.failed open_failed`, then rethrow |
-| `repeatable` | Render 4xx; GitHub 400, 401, 404; a step's own `Refused` (no `main` branch, the clone token left behind) | give up at once | record `pr.failed open_failed` and return |
-| `gone` | Render 404 or 410 | `failed_sandbox` for a step with a sandbox; otherwise as `transient` | as `repeatable` |
+| `transient` | Sandbox host 408, 429 (all sandboxes in use), 5xx; GitHub 403, 409, 422, 429, 5xx; a timeout (`CallTimedOut`), a dropped connection, anything unrecognized | rethrow, so the queue retries the attempt; on the last attempt, give up as below | rethrow; on the last attempt, record `pr.failed open_failed`, then rethrow |
+| `repeatable` | Sandbox host 4xx; GitHub 400, 401, 404; a step's own `Refused` (no `main` branch, the clone token left behind) | give up at once | record `pr.failed open_failed` and return |
+| `gone` | Sandbox host 404 or 410 | `failed_sandbox` for a step with a sandbox; otherwise as `transient` | as `repeatable` |
 
-Giving up, per step: `reserve_sandbox`, `attach_sandbox`, `prepare_workspace`, `setup_workspace` and `start_turn` end the turn `failed_start` (a setup that ran and exited nonzero is not a thrown step: it records its fact and ends `failed_setup`); `follow` ends it `failed_lost`; `dispatch_pr` records `pr.failed open_failed`, but only when starting openPr threw; that settles the step, so the turn finishes instead of Render rerunning it. Once `tasks.start` returned, openPr is running, so a failure to record `pr.dispatched` always rethrows: Render retries the step, and the key `openPr:<turn>` returns the same run; `end_turn` rethrows, since recording the end is what failed. When a create fails with a repeatable error, a ready `warm_snapshots` or `base_snapshots` row whose snapshot Render no longer has (404) or reports `failed` is retired. A gone warm snapshot falls through to the base, and the create is then tried from the next ready base row for that group and provision hash, newest first. After three base rows (`BASE_SNAPSHOTS_TRIED`), or when none is left, the turn ends `failed_start` as with no snapshot. A snapshot Render reports `available` keeps its row and the create error is handled as any other. One Render still reports `creating` also keeps its row, and the step throws a transient error so Render retries the task; the last attempt ends the turn `failed_start`.
+Giving up, per step: `reserve_sandbox`, `attach_sandbox`, `prepare_workspace`, `setup_workspace` and `start_turn` end the turn `failed_start` (a setup that ran and exited nonzero is not a thrown step: it records its fact and ends `failed_setup`); `follow` ends it `failed_lost`; `dispatch_pr` records `pr.failed open_failed`, but only when starting openPr threw; that settles the step, so the turn finishes instead of the queue rerunning it. Once `tasks.start` returned, openPr is running, so a failure to record `pr.dispatched` always rethrows: the queue retries the step, and the key `openPr:<turn>` returns the same run; `end_turn` rethrows, since recording the end is what failed. When a create fails with a repeatable error, a ready `warm_snapshots` or `base_snapshots` row whose snapshot the host no longer has (404) or reports `failed` is retired. A gone warm snapshot falls through to the base, and the create is then tried from the next ready base row for that group and provision hash, newest first. After three base rows (`BASE_SNAPSHOTS_TRIED`), or when none is left, the turn ends `failed_start` as with no snapshot. A snapshot the host reports `available` keeps its row and the create error is handled as any other. One still `creating` also keeps its row, and the step throws a transient error so the queue retries the task; the last attempt ends the turn `failed_start`.
 
-**The attempt number.** A plain Render task is not told which attempt it is (`InputResponse.attempt` is for workflows only). Each attempt counts itself in `task_attempts` (migration 0009) by `taskRunId` before its first step, and `RETRY` in `packages/core/src/dispatch.ts` is the one source of each task's policy: `index.ts` registers it, and attempt `n` is the last when `n > maxRetries`. A run without a Render id runs in-process, where nothing retries it, so each attempt is the last. At most once per 10 minutes per process, an attempt also deletes the rows whose last attempt (`last_at`, indexed by migration 0012) is older than `TASK_ATTEMPT_RETENTION_MS`: the longest a run can live, every attempt and backoff included, plus a day.
+**The attempt number.** The queue counts attempts in the run's `task_runs` row and hands the number to the attempt (`ctx.attempt`). `RETRY` in `packages/core/src/dispatch.ts` is the one source of each task's policy: `index.ts` registers it, and attempt `n` is the last when `n > maxRetries` (`taskAttempt`).
 
 **Transport is not a result.** `host.start` returns only what the driver printed. A failed exec throws (and is `transient`), so a dropped reattach never becomes `not_started`, and never reaps a live driver.
 
-**Reviving a PR.** `revivePr(turn)` (the `revivePr` ops task) starts openPr again for a turn that ended `done` and has no open PR, once its last openPr run is over. Generation 1 is runTurn's own dispatch, key `openPr:<turn>`, and revivePr never uses it: runTurn may have started that run without recording it, and Render would return that run for the key. revivePr takes the next generation after the highest recorded `pr.dispatched`, and at least 2, so a turn with no recorded dispatch, which has no run revivePr can wait for, gets generation 2 at once. Generation `g ≥ 2` uses key `openPr:<turn>:<g>` and records `pr.dispatched { generation: g }`, key `pr-dispatched:<turn>:<g>`. A version conflict on that fact, such as the started run writing to the attempt stream first, reloads the turn and records it again, up to three times; after that revivePr throws, so a revival never returns a dispatch it did not record. It refuses, and starts nothing, for a turn whose last report is `waiting` (`waiting`: such a turn never opens a PR) and for a turn whose latest `pr.failed` has a reason a retry cannot fix (`{ refused: reason }`, see `PR_FAILURE_RETRIABLE`). It reads that reason again after it asks Render for the last run's status, because a run that is over has recorded its result.
+**Reviving a PR.** `revivePr(turn)` (the `revivePr` ops task) starts openPr again for a turn that ended `done` and has no open PR, once its last openPr run is over. Generation 1 is runTurn's own dispatch, key `openPr:<turn>`, and revivePr never uses it: runTurn may have started that run without recording it, and the queue would return that run for the key. revivePr takes the next generation after the highest recorded `pr.dispatched`, and at least 2, so a turn with no recorded dispatch, which has no run revivePr can wait for, gets generation 2 at once. Generation `g ≥ 2` uses key `openPr:<turn>:<g>` and records `pr.dispatched { generation: g }`, key `pr-dispatched:<turn>:<g>`. A version conflict on that fact, such as the started run writing to the attempt stream first, reloads the turn and records it again, up to three times; after that revivePr throws, so a revival never returns a dispatch it did not record. It refuses, and starts nothing, for a turn whose last report is `waiting` (`waiting`: such a turn never opens a PR) and for a turn whose latest `pr.failed` has a reason a retry cannot fix (`{ refused: reason }`, see `PR_FAILURE_RETRIABLE`). It reads that reason again after it asks the queue for the last run's status, because a run that is over has recorded its result.
 
 #### 4.5 Projections added (migration 0005, both rebuilt by `db:rebuild`)
 
@@ -975,12 +986,12 @@ A zombie only wastes compute until the turn ends.
 | The driver hangs while alive | caught by the deadline: the stop is sent, then, after one catch-up follow, a reap at `deadline + 2 min` → `stopped_deadline` |
 | An exec drops (`ECONNRESET`, 5xx, timeout) | `streamTurn` backs off and reattaches from the committed head |
 | A follower is killed | same as a dropped exec |
-| A task is killed and Render doesn't retry | the orphaned follower keeps the sandbox awake for ≤ 10 min, then the sandbox suspends after 15 min idle and freezes the driver. `reviveTurn` dispatches generation + 1, whose first exec resumes the sandbox, and the driver continues. Agent API calls that were in flight while frozen may fail; the agent handles that |
+| A task is killed and the queue doesn't retry | the orphaned follower keeps the sandbox awake for ≤ 10 min, then the sandbox suspends after 15 min idle, which stops the driver. `reviveTurn` dispatches generation + 1, whose first exec starts the sandbox again. The driver reads as lost, and the turn ends `failed_lost` |
 | A run is cancelled through the API | no retry; same as above |
 | The workflows service is deployed mid-turn | unmeasured (step 5 experiment). Correctness is unaffected, and liveness comes from a retry or revive |
 | The sandbox is terminated externally | exec or get returns 404 or 410 from any step that names the sandbox → `failed_sandbox`, with no retry |
 | The sandbox suspends mid-turn with no exec | the next exec resumes it, and processes continue intact (S1) |
-| Postgres is down during ingest | the transaction fails, and the task throws so Render retries. Backpressure aborts the exec past 5 000 pending lines. The driver is unaffected |
+| Postgres is down during ingest | the transaction fails, and the task throws so the queue retries. Backpressure aborts the exec past 5 000 pending lines. The driver is unaffected |
 | A line has a broken envelope | `failed_protocol`, visibly, never an endless retry |
 | A line has an unknown type or a bad payload | stored as `line.rejected`; the turn continues |
 | A stored row no longer parses in this build (a type removed, or a schema tightened) | the job feed shows it as a warning notice and reads on past it; ingest that would re-read it still throws |
@@ -1120,7 +1131,7 @@ Each unit is one PR. Each ends in a check against the real platform, not a proxy
 - §3 in full.
 - `DriverHost`: `install`, `putInput`, `start`, `follow`, `control`, `reap`. `changes` is a stub until step 7.
 
-**Live check.** Run `bun packages/driver/scripts/live-turn.ts --snapshot snp-… [--record]` from a laptop with `RENDER_API_KEY`, `FACTORY_LLM_URL` and `FACTORY_LLM_TOKEN` (a model proxy and a token it admits; since S1 the script no longer puts a key in the sandbox). The snapshot id comes from the `buildBaseSnapshot` run output. The script:
+**Live check.** Run `bun packages/driver/scripts/live-turn.ts --snapshot snp-… [--record]` on the host, with the values of `incus.env` and `FACTORY_LLM_TOKEN` (a model proxy and a token it admits; since S1 the script no longer puts a key in the sandbox). The snapshot id comes from the `buildBaseSnapshot` run output. The script:
 
 1. Creates a sandbox from the base snapshot under an allow-list of the proxy's host, with no env. It then runs `host.install()` and `putInput()` with the prompt "create hello.txt containing hi, report stage implementing, then call request_pr", in a scratch `/workspace/demo` set up by the script.
 2. Runs `host.start` twice concurrently: exactly one reports `started` and the other `running` (this proves `link(2)` on the sandbox filesystem). A third `start` after the end reports `finished`.

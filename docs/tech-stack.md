@@ -1,10 +1,10 @@
 # Software Factory V2: Tech Stack
 
-Status: living reference. Last verified against package.json files on 2026-12-07.
+Status: living reference. Last verified against package.json files on 2026-12-23.
 
-Companion to [prd.md](../prd.md) and [architecture.md](architecture.md). The baseline is V1's stack, with Neon, Vercel, Modal and T3 replaced by Render.
+Companion to [prd.md](../prd.md) and [architecture.md](architecture.md). The baseline is V1's stack, with Neon, Vercel, Modal and T3 replaced by software that runs on one Ubuntu host.
 
-Render runs the whole factory: Sandboxes and their snapshots for the agents, Workflows for the pipeline, a Web Service for the dashboard, a Cron Job for `reconcile`, and Postgres for state. [Render platform](#render-platform) lists how the code reaches each one.
+Incus on ZFS runs the agents' sandboxes and their snapshots, Postgres holds the state and the task queue, and systemd runs the dashboard, the worker, the egress gateway and the one-minute reconcile timer. [The host](#the-host) lists how the code reaches each one.
 
 This page names version families, not pins. The `package.json` files at the root, in `apps/` and in `packages/` are the source of truth for versions. Every dependency there is pinned exactly, with no `^` or `~` range. The root `package.json` pins Bun in its `packageManager` field. `packages/sandbox/provision/base.sh` pins the tools in the sandbox base snapshot.
 
@@ -14,7 +14,7 @@ This page names version families, not pins. The `package.json` files at the root
 |---|---|---|
 | **TypeScript 5** (strict) | Everything | Same as V1 |
 | **Bun 1.x** | Package manager, workspaces, scripts, test runner, local dev | Same as V1. Fast installs and tests |
-| Production runtime | **Web and Cron: Bun** (included in Render's native `node` runtime; pinned with `BUN_VERSION` in `render.yaml`). **Workflows: Bun** on the `node` runtime (the service accepts only `node`/`python`, but `bun` is on the path and starts the service; confirmed in [spike 02](archive/spikes/02-live-results.md)) | [Spike 01](archive/spikes/01-desk-research.md#r5-bun-on-render). Shared packages avoid Bun-only APIs (`bun:sqlite`, `Bun.serve`) |
+| Production runtime | **Worker, reconcile and egress gateway: Bun**, `/usr/local/bin/bun` in the systemd units. **Web: Node 24**, through `next start` | Shared packages avoid Bun-only APIs (`bun:sqlite`, `Bun.serve`), so the dashboard can import them under Node |
 | **zod 4** | Every boundary: webhooks, events, ACP payloads, recipe, settings, env | Same as V1 |
 | **ESLint 9** + `typescript-eslint` boundary rules in `eslint.config.js` | Keeps `packages/core` and `packages/events` pure, keeps the sandbox-side driver away from credentials, and stops `apps/web` from importing write paths | V1 had a lint-boundary regression; keep it |
 
@@ -46,20 +46,21 @@ This page names version families, not pins. The `package.json` files at the root
 
 | Choice | Use |
 |---|---|
-| **Render Postgres** | All durable state |
+| **Postgres 17** | All durable state, and the task queue (`task_runs`) |
 | **Drizzle ORM** + **drizzle-kit** | Schema, migrations, queries (same as V1) |
 | **pg** (node-postgres) | Driver. Pooled for web, direct for migrations |
 | Postgres `LISTEN`/`NOTIFY` | Live updates. `packages/db/src/store.ts` calls `pg_notify('events', ...)`, and `apps/web/src/services.ts` holds one `LISTEN` connection per process |
 
 No Key Value instance or Redis client is part of the stack.
 
-## Render platform
+## The host
 
 | Choice | Use |
 |---|---|
-| **@renderinc/sdk** | Workflow task definitions, triggering runs, Sandboxes (create, exec, files, snapshots, network policy) |
-| **Render API** (REST, plain `fetch`) | Workspace, workflow and web service lookup in `packages/sandbox/src/render.ts` and `packages/sandbox/src/workflows.ts` |
-| **render.yaml** Blueprint | Postgres, web, workflow, cron, env group |
+| **Incus** (6.0 LTS or newer) | Sandboxes. `packages/sandbox/src/incus` calls its REST API over a unix socket or HTTPS with a client certificate, using `node:http` and `node:https`. No Incus client library is installed |
+| **ZFS** | The Incus storage pool. A snapshot of a sandbox is a ZFS snapshot, and a sandbox made from it is a clone |
+| **Postgres task queue** | `packages/db/src/task-queue.ts` claims rows with `FOR UPDATE SKIP LOCKED`, and `apps/workflows/src/queue` runs them. No queue library is installed |
+| **systemd** | Services and the one-minute timer, in `deploy/systemd` |
 
 ## Integrations
 
@@ -71,11 +72,11 @@ Planned, not installed: Linear and Slack sources. Neither has a package or a dep
 
 ## Sandbox side (the base snapshot)
 
-`packages/sandbox/provision/base.sh` provisions the base sandbox snapshot on Render's default image. Its pins live in that script, not in a `package.json`.
+`packages/sandbox/provision/base.sh` provisions the base sandbox snapshot on Debian 12. `build-incus-image.sh` runs it into the Incus image every builder sandbox starts from. Its pins live in that script, not in a `package.json`.
 
 | Choice | Use |
 |---|---|
-| Base snapshot | Built by `base.sh` and captured as a Render snapshot inside the sandbox group (`packages/sandbox/src/base-snapshot.ts`). Render doesn't build Dockerfiles |
+| Base snapshot | Built by `base.sh` and captured as a ZFS snapshot inside the sandbox group (`packages/sandbox/src/base-snapshot.ts`). No Dockerfile is involved |
 | **@agentclientprotocol/sdk** (ACP TypeScript SDK) | Installed in the snapshot for the harness adapters |
 | **Claude Code** via `@agentclientprotocol/claude-agent-acp` | Harness (the adapter bundles the Claude Agent SDK) |
 | **Codex** via `@agentclientprotocol/codex-acp` | Harness |
@@ -94,15 +95,17 @@ Planned, not installed: Linear and Slack sources. Neither has a package or a dep
 |---|---|
 | `bun test` | Unit and integration tests across `apps/`, `packages/` and `tests/` |
 | Throwaway Postgres | `packages/testing/src/postgres.ts` starts a `postgres:17` container in Docker. Only `SKIP_DB_TESTS=1` skips those tests |
-| Fakes in `packages/testing` | GitHub (`github.ts`, `git-http.ts`), Sandbox (`sandbox.ts`, `local-sandbox.ts`) and an ACP agent (`fake-acp.ts`), so the pipeline runs with no network. There are no Linear or Slack fakes |
+| Fakes in `packages/testing` | GitHub (`github.ts`, `git-http.ts`), Sandbox (`sandbox.ts`, `local-sandbox.ts`), the Incus REST API (`incus.ts`) and an ACP agent (`fake-acp.ts`), so the pipeline runs with no network. There are no Linear or Slack fakes |
 | Repo checks in `tests/` | Doc links, lint boundaries and version pins |
 
 `packages/testing/src/redis.ts` can start a throwaway Redis, but no test calls it.
 
 ## Explicitly not used
 
-- **Neon** (Postgres, Auth, Realtime, Functions), replaced by Render Postgres, Better Auth, Postgres `LISTEN`/`NOTIFY` and the Web Service.
-- **Vercel**, replaced by the Render Web Service.
-- **Modal**, replaced by Render Sandboxes.
+- **Neon** (Postgres, Auth, Realtime, Functions), replaced by Postgres on the host, Better Auth, Postgres `LISTEN`/`NOTIFY` and the dashboard process.
+- **Render** (Web Service, Workflows, Sandboxes, Cron Job, Postgres), replaced by the host above. The [archive](archive/README.md) keeps the measurements the factory made on it.
+- **Firecracker**. Incus offers KVM virtual machines through the same API as containers.
+- **Vercel**, replaced by `next start` under systemd.
+- **Modal**, replaced by Incus.
 - **T3 Code**: the harness abstraction is ACP, threads are ACP sessions plus sandbox disk, and the UI is the dashboard.
-- **The Mac runner and launchd**, replaced by Render Workflows and the Cron Job.
+- **The Mac runner and launchd**, replaced by the task queue and a systemd timer.

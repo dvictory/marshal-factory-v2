@@ -20,21 +20,21 @@ Developers who already use coding agents every day want those agents working on 
 
 On top of both, when an agent gets stuck there is no good way to look at what it did, steer it and let it finish. You either read raw logs or start over.
 
-**V2 solves this:** one deployment on one platform. It takes tickets from where teams already file them, works each one in an isolated cloud sandbox with the agent of your choice, survives crashes without losing work, and lets anyone on the team step in from the browser at any point.
+**V2 solves this:** one deployment on one machine you own. It takes tickets from where teams already file them, works each one in an isolated sandbox with the agent of your choice, survives crashes without losing work, and lets anyone on the team step in from the browser at any point.
 
 ## 2. Who it is for
 
-- **Solo builders and technical founders.** They want a background team of agents on their own repos without running infrastructure.
+- **Solo builders and technical founders.** They want a background team of agents on their own repos and their own hardware.
 - **Small product teams (2–10 people).** They share one factory: anyone can file work, answer the agent's questions, review and take over.
 - **AI builders.** They have outgrown local agent loops because of timeouts, cold starts and lost runs.
 
-The deployment model is **one factory per team**. Each viewer deploys their own copy with the Deploy to Render button. This is not a hosted multi-tenant SaaS.
+The deployment model is **one factory per team**. Each team installs its own copy on an Ubuntu host. This is not a hosted multi-tenant SaaS.
 
 ## 3. Goals and success metrics
 
 | Goal | Metric | Target |
 |---|---|---|
-| Easy to stand up | Time from clicking Deploy to Render to the first job running on your own repo | ≤ 15 minutes, with no CLI steps on the viewer's machine |
+| Easy to stand up | Time from a fresh Ubuntu host to the first job running on your own repo | ≤ 60 minutes, following one guide |
 | Rock-solid runs | Jobs lost or duplicated when a Workflow task, sandbox or Web Service is killed in the middle of a turn | 0. Proven by a crash test suite (section 9) |
 | Useful output | Share of jobs on the demo repo that end in a merged PR with no human code edits | ≥ 70% |
 | Fast feedback | Time from a ticket being labeled to the first live event in the dashboard | ≤ 30 s with a warm image |
@@ -50,7 +50,7 @@ Metrics are a filter: a feature request that moves none of these waits.
 
 **Platform**
 
-- Everything runs on Render: Web Service, Workflows, Sandboxes, Postgres and a Cron Job, all declared in one `render.yaml` Blueprint with a Deploy to Render button.
+- Everything runs on one Ubuntu host: the dashboard and the task worker under systemd, Postgres 17, and Incus sandboxes on ZFS. No cloud service and no public ingress are needed. [deploy/README.md](deploy/README.md) installs it.
 
 **Sources.** Each one turns an incoming request into a job.
 
@@ -84,7 +84,7 @@ Metrics are a filter: a feature request that moves none of these waits.
 
 **Sandboxes**
 
-- One Render Sandbox per job, started from the repo's warm snapshot.
+- One sandbox per job, an Incus container or a KVM virtual machine, started from the repo's warm snapshot.
 - Outbound network limited to an allowlist.
 - The sandbox suspends while it waits and is deleted when the job ends, except a failed attempt's, which is kept three days. A sweeper removes any sandbox no job owns.
 
@@ -122,17 +122,18 @@ Metrics are a filter: a feature request that moves none of these waits.
 **Observability**
 
 - Per-job event log in Postgres.
-- Render's own logs and metrics for each service.
+- Each service's JSON logs in the systemd journal.
 - A health page showing source webhooks, provider connections, the sandbox quota and the last sweeper run.
 
 ### 4.2 Out of scope (V2 non-goals)
 
 - **A browser terminal or real interactive TUI takeover.** This is explicitly a later experiment. The architecture keeps room for it ([architecture §11](docs/architecture.md#11-future-the-terminal)).
-- **Preview URLs for apps the agent starts.** Render Sandboxes don't support inbound URLs yet.
+- **Preview URLs for apps the agent starts.** Sandboxes accept no inbound connections.
 - T3 Code, Herdr or any other desktop agent environment in the runtime path.
 - A hosted multi-tenant service, billing or organizations beyond one team.
 - GitLab, Bitbucket, or repos whose default branch isn't `main` (configurable later).
-- Render Credential Brokering and Claude Managed Agents. Both are early access and kept out of the starter template.
+- Claude Managed Agents. The agents run in the factory's own sandboxes.
+- More than one sandbox host. The queue allows several workers, but the sandboxes live on one Incus server.
 - Spend caps that stop a run. Spend is shown, never enforced (same as V1).
 - Mobile app. The dashboard is responsive, and that's enough.
 
@@ -140,7 +141,7 @@ Metrics are a filter: a feature request that moves none of these waits.
 
 ### 5.1 Deploy and set up (owner)
 
-1. Click **Deploy to Render** in the README. Render creates the Web Service, Workflow service, Postgres and Cron Job, and generates the factory's encryption and session secrets. The deploy form asks once each for the GitHub OAuth client id and secret, the owner's GitHub login, a Render API key and an optional Anthropic API key. After the first deploy, the owner edits the GitHub OAuth app's callback URL once, because the dashboard URL exists only then. The factory's GitHub App is private, so it can't serve as the sign-in app for invited members.
+1. Follow the install guide on the host. The installer generates the factory's encryption and session secrets. The owner fills in the GitHub OAuth client id and secret, their GitHub login, the dashboard's URL and an optional Anthropic API key. The factory's GitHub App is private, so it can't serve as the sign-in app for invited members.
 2. Open the dashboard and sign in with GitHub as the owner login set at deploy. Add a passkey.
 3. The setup checklist walks through:
    - creating the GitHub App (manifest flow, one click)
@@ -242,7 +243,7 @@ Priority: **P0** is required for V2, **P1** should ship with V2, and **P2** is n
   - **Owner:** everything.
   - **Member:** file, answer, steer, take over, approve merges, retry.
   - Only the owner manages repos, connections, secrets, members and autonomy levels.
-- **P0** All secrets (provider credentials, repo secrets, Linear and Slack tokens, the GitHub App key) are encrypted at rest with a key Render generates at deploy. They are never logged or sent to the browser after they are saved.
+- **P0** All secrets (provider credentials, repo secrets, Linear and Slack tokens, the GitHub App key) are encrypted at rest with a key the installer generates. They are never logged or sent to the browser after they are saved.
 - **P0** Activity log for every action a person takes.
 
 ## 7. Non-functional requirements
@@ -253,16 +254,16 @@ Priority: **P0** is required for V2, **P1** should ship with V2, and **P2** is n
   - Model credentials are the only factory secret inside the sandbox, plus the repo's own check secrets.
   - Sandboxes run with an egress allowlist.
   - See [architecture §9](docs/architecture.md#9-security-model).
-- **Idle cost:** a waiting job costs no CPU or memory. The Web Service is the only always-on compute.
+- **Idle cost:** a waiting job costs no CPU or memory. The dashboard, the worker, the egress gateway and Postgres are the only always-on processes.
 - **Performance:** first event ≤ 30 s from a warm snapshot. Dashboard live latency ≤ 1 s.
-- **Portability:** a viewer's deploy needs only a Render account, a GitHub account and at least one provider credential. Linear and Slack are optional.
+- **Portability:** an install needs only an Ubuntu host, a GitHub account and at least one provider credential. Linear and Slack are optional.
 - **Testability:** every piece of domain logic (stages, merge decision, recipe, source parsing) is a pure function with tests. Fakes for GitHub, Linear, Slack and the sandbox let the whole pipeline run in CI with no real services (V1's test mode).
 
 ## 8. Risks and open questions
 
-Every risk below is built against, and the §9 acceptance runs prove it on real infrastructure. R5 is settled (Bun for web and cron, Node to start the Workflow service) and R4 is settled per provider. R1, R2, R3, R6 and R8 are proven by fakes and tests; the live proof is §9. Spike history is in [docs/archive/spikes/](docs/archive/spikes/01-desk-research.md).
+Every risk below is built against, and the §9 acceptance runs prove it on real infrastructure. R5 is settled (Bun for the worker, the tick and the gateway, Node for `next start`) and R4 is settled per provider. R1, R2, R3, R6 and R8 are proven by fakes and tests; the live proof is §9. Spike history is in [docs/archive/spikes/](docs/archive/spikes/01-desk-research.md).
 
-**Prior art:** Render ships its own [software-factory template](https://github.com/render-examples/software-factory), a minimal agent loop driven by GitHub. V2 is positioned as the production-grade version of the same idea (§4.1). Its security model matches ours.
+**Prior art:** Render publishes a [software-factory template](https://github.com/render-examples/software-factory), a minimal agent loop driven by GitHub. V2 is positioned as the production-grade version of the same idea (§4.1). Its security model matches ours.
 
 | # | Risk or question | Why it matters |
 |---|---|---|
@@ -270,8 +271,8 @@ Every risk below is built against, and the §9 acceptance runs prove it on real 
 | R2 | Building and restoring warm snapshots, and how fast a restore is | First-event latency and per-job cost |
 | R3 | Each ACP adapter (Claude, Codex, Cursor, Grok) running headless: `session/load`, MCP server injection, cancel, usage reporting | Steering, resuming and cost per harness |
 | R4 | Subscription logins without stdin (`exec` has none): device-code flows (Codex, Grok) versus paste-a-token (Claude) versus browser OAuth (Cursor) | The "both auth modes" requirement |
-| R5 | Bun as the production runtime on Render Web Service and Workflows | Tech stack choice (see [tech-stack](docs/tech-stack.md)) |
-| R6 | Render Workflows run cancellation and status APIs from the Web Service | Stop and takeover |
+| R5 | Bun as the production runtime | Tech stack choice (see [tech-stack](docs/tech-stack.md)) |
+| R6 | Cancelling a task run and reading its status from the web app | Stop and takeover |
 | R7 | Provider terms for sharing a subscription login across a team | Legal clarity. Show a notice per provider |
 | R8 | Egress allowlist coverage: each harness's API, telemetry and update hosts | Harnesses failing quietly inside the sandbox |
 
@@ -286,12 +287,12 @@ Product questions, decided:
 V2 is done when all of these pass on the demo repo:
 
 1. **Crash suite.** Each component is killed at each stage boundary and in the middle of a turn, and every job ends correctly with no duplicate comments, PRs or merges:
-   - the Workflow task
-   - the Web Service
+   - the workflow task
+   - the dashboard process
    - the sandbox (suspend or delete)
 2. **Webhook chaos.** Duplicate, out-of-order and missing webhooks are absorbed. The polling backup picks up anything missed within its interval.
 3. **All four harnesses** take a ticket to a merged PR on the demo repo.
 4. **Wait and resume.** A job waits for 24 h, gets an answer, and continues the same session.
 5. **Takeover.** A member steers, takes over, runs a command, hands back, and the job merges.
 6. **Revert.** A merge that breaks main is reverted automatically.
-7. **Fresh deploy.** A Deploy to Render on a new account reaches a running first job in ≤ 15 minutes using only the dashboard.
+7. **Fresh install.** A new Ubuntu host reaches a running first job in ≤ 60 minutes using only the install guide.

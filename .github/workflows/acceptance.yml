@@ -16,7 +16,7 @@ on:
         type: string
         default: ""
       crash:
-        description: Run crash scenarios. Every name in scenarios must start with crash-. This kills deployed services.
+        description: Run crash scenarios. Every name in scenarios must start with crash-. This restarts the factory's own services.
         type: boolean
         default: false
   schedule:
@@ -52,7 +52,7 @@ jobs:
       vars.ACCEPTANCE_ENABLED == 'true' &&
       ((github.event_name == 'workflow_dispatch' && !inputs.dry_run && !inputs.crash) ||
        (github.event_name == 'schedule' && vars.ACCEPTANCE_NIGHTLY == 'true'))
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, marshal-factory]
     timeout-minutes: 350
     permissions:
       contents: read
@@ -74,11 +74,10 @@ jobs:
         env:
           RESUME_FROM: ${{ github.event_name == 'workflow_dispatch' && inputs.resume_from || '' }}
           SCENARIOS: ${{ github.event_name == 'schedule' && (vars.ACCEPTANCE_NIGHTLY_SCENARIOS || 'harnesses') || inputs.scenarios }}
-          RENDER_API_KEY: ${{ secrets.ACCEPTANCE_RENDER_API_KEY }}
           ACCEPTANCE_GITHUB_TOKEN: ${{ secrets.ACCEPTANCE_GITHUB_TOKEN }}
           ACCEPTANCE_REPO: ${{ vars.ACCEPTANCE_REPO }}
-          FACTORY_WORKFLOW_SLUG: ${{ vars.FACTORY_WORKFLOW_SLUG }}
         run: |
+          set -a; . /etc/marshal-factory/factory.env; . /etc/marshal-factory/incus.env; set +a
           set +e
           if [ -n "$RESUME_FROM" ]; then
             bun apps/workflows/scripts/acceptance/cli.ts resume --state acceptance-state.json --deadline 330m --i-understand-this-costs-money
@@ -112,7 +111,7 @@ jobs:
 
   crash:
     if: vars.ACCEPTANCE_ENABLED == 'true' && github.event_name == 'workflow_dispatch' && inputs.crash && !inputs.dry_run
-    runs-on: ubuntu-24.04
+    runs-on: [self-hosted, marshal-factory]
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -124,13 +123,10 @@ jobs:
         env:
           SCENARIOS: ${{ inputs.scenarios }}
           ACCEPTANCE_CRASH: "1"
-          RENDER_API_KEY: ${{ secrets.ACCEPTANCE_RENDER_API_KEY }}
           ACCEPTANCE_GITHUB_TOKEN: ${{ secrets.ACCEPTANCE_GITHUB_TOKEN }}
           ACCEPTANCE_REPO: ${{ vars.ACCEPTANCE_REPO }}
-          FACTORY_WORKFLOW_SLUG: ${{ vars.FACTORY_WORKFLOW_SLUG }}
-          FACTORY_WEB_NAME: ${{ vars.FACTORY_WEB_NAME }}
-          RENDER_WORKSPACE_ID: ${{ vars.RENDER_WORKSPACE_ID }}
         run: |
+          set -a; . /etc/marshal-factory/factory.env; . /etc/marshal-factory/incus.env; set +a
           read -ra names <<< "$SCENARIOS"
           if [ "${#names[@]}" -eq 0 ]; then
             echo "::error title=No crash scenarios::Set scenarios to one or more crash- names, or a prefix such as crash-task-*."
