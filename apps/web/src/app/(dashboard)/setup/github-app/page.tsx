@@ -1,5 +1,5 @@
 import { type GitHubAppInfo, recentDeliveries, storedGitHubApp, webhookSecret } from "@factory/db";
-import { PERMISSION_LABELS } from "@factory/core";
+import { ingressOf, PERMISSION_LABELS } from "@factory/core";
 import { type AppConfig, appManifest, type Installations, installUrl, MANIFEST_FORM_URL, missingPermissions, REQUIRED_APP_CONFIG } from "@factory/github";
 import { randomBytes } from "node:crypto";
 import { authConfig } from "../../../../auth";
@@ -70,7 +70,7 @@ async function newManifestState(sessionId: string): Promise<string> {
 }
 
 function CreateApp({ state }: { state: string }) {
-  const manifest = appManifest(authConfig(process.env).baseURL, randomBytes(3).toString("hex"));
+  const manifest = appManifest(authConfig(process.env).baseURL, randomBytes(3).toString("hex"), { webhook: ingressOf(process.env) === "webhook" });
   return (
     <ConnectionCard
       header={<ConnectionHeader heading="h2" label="Create the GitHub App" mark="GitHub" tone="off" status="Not connected" />}
@@ -143,10 +143,16 @@ async function StoredApp({ app, installations }: { app: GitHubAppInfo; installat
       >
         {installations.kind === "unreachable" ? <Unreachable what="Could not ask GitHub where the App is installed." error={installations.error} /> : <Checklist app={installations.app} installations={installations.installations} slug={app.slug} />}
       </ConnectionCard>
-      <WebhookSection {...webhook} />
+      {ingressOf(process.env) === "webhook" ? <WebhookSection {...webhook} /> : <Polling />}
     </>
   );
 }
+
+const Polling = () => (
+  <p className="text-pretty text-muted-foreground text-sm" data-ingress="poll">
+    The factory reads GitHub every few minutes, so it needs no webhook. To have GitHub call it as well, put the dashboard behind a public address and set <code className="font-mono text-xs">FACTORY_INGRESS=webhook</code>.
+  </p>
+);
 
 const permissionName = (name: string) => `${PERMISSION_LABELS[name] ?? name} ${REQUIRED_APP_CONFIG.permissions[name as keyof typeof REQUIRED_APP_CONFIG.permissions]}`;
 

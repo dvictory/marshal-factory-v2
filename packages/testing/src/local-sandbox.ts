@@ -66,7 +66,7 @@ function readEntry(path: string): Entry | null {
 }
 
 /**
- * Like Render, an aborted exec leaves its command running. With `root`, each sandbox is a file under `<root>/sandboxes`,
+ * Like Incus, an aborted exec leaves its command running. With `root`, each sandbox is a file under `<root>/sandboxes`,
  * so a later process (the next Workflow task run) finds the same sandboxes and leaves them in place. One file per sandbox
  * means a process only ever writes or removes its own entry, so concurrent creates and terminates cannot drop each other.
  */

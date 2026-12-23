@@ -12,7 +12,8 @@ export interface SetupFacts {
   passkey: boolean;
   keyBackedUp: boolean;
   gitHubApp: boolean;
-  webhookSecret: boolean;
+  /** The App's webhook is signed, or the factory polls and wants none. */
+  webhookReady: boolean;
   providerConnected: boolean;
   serverKey: boolean;
   baseSnapshot: BaseSnapshotPhase;
@@ -77,7 +78,7 @@ const STEPS: readonly { id: SetupStepId; title: string; href?: string; action?: 
     title: "Back up the encryption key",
     href: "/setup/encryption-key",
     action: "Back up key",
-    progress: (facts) => doneWhen(facts.keyBackedUp, "Render keeps the only copy. Without it, every sealed credential is lost."),
+    progress: (facts) => doneWhen(facts.keyBackedUp, "The host's factory.env holds the only copy. Without it, every sealed credential is lost."),
   },
   { id: "github_app", title: "Create the GitHub App", href: "/setup/github-app", action: "Create GitHub App", progress: (facts) => doneWhen(facts.gitHubApp, "The factory pushes branches and opens PRs as this App.") },
   {
@@ -85,17 +86,17 @@ const STEPS: readonly { id: SetupStepId; title: string; href?: string; action?: 
     title: "Install the App on repositories",
     href: "/setup/github-app",
     action: "Install App",
-    // The manifest has GitHub create the webhook, pointed here with a secret the callback stores, so the owner configures nothing.
-    progress: (facts) => (facts.gitHubApp ? doneWhen(facts.webhookSecret, "Pick the repositories the factory may work on.") : { state: "todo", detail: "Create the GitHub App first.", blocked: true }),
+    // With webhook ingress the manifest has GitHub create the webhook, pointed here with a secret the callback stores, so the owner configures nothing.
+    progress: (facts) => (facts.gitHubApp ? doneWhen(facts.webhookReady, "Pick the repositories the factory may work on.") : { state: "todo", detail: "Create the GitHub App first.", blocked: true }),
   },
   {
     id: "provider",
     title: "Connect a provider",
     href: "/settings/harnesses",
     action: "Connect provider",
-    progress: (facts) => doneWhen(facts.providerConnected || facts.serverKey, "An API key or a subscription login, or ANTHROPIC_API_KEY on factory-web."),
+    progress: (facts) => doneWhen(facts.providerConnected || facts.serverKey, "An API key or a subscription login, or ANTHROPIC_API_KEY in the host's web.env."),
   },
-  { id: "base_snapshot", title: "Wait for the base Render sandbox snapshot", href: "/health", action: "Open Health", progress: (facts) => BASE_SNAPSHOT[facts.baseSnapshot] },
+  { id: "base_snapshot", title: "Wait for the base sandbox snapshot", href: "/health", action: "Open Health", progress: (facts) => BASE_SNAPSHOT[facts.baseSnapshot] },
   { id: "repo", title: "Add a repository", href: "/repos", action: "Add repository", progress: (facts) => doneWhen(facts.enabledRepo, "Any repository the GitHub App is installed on.") },
   { id: "first_job", title: "File the first job", href: "/", action: "File a job", progress: (facts) => doneWhen(facts.anyJob, "Describe a task on the dashboard home.") },
   { id: "linear", title: "Connect Linear", href: "/setup/linear", action: "Connect Linear", optional: true, progress: (facts) => LINEAR[facts.linear] },

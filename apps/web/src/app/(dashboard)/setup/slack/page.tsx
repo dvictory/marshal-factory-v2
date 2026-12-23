@@ -1,3 +1,4 @@
+import { ingressOf } from "@factory/core";
 import { SLACK_SYNC } from "@factory/core";
 import { type SlackDeliveryHealth, type SlackDestination, slackDeliveryHealth, slackDestination, sourceConfig, type SourceConnectionInfo } from "@factory/db";
 import { SLACK_PATHS, slackManifest } from "@factory/sources";
@@ -54,6 +55,12 @@ export default async function SlackSetup() {
       <p className="text-pretty text-muted-foreground text-sm">
         File jobs with <code className="font-mono text-[13px]">/factory</code> or a message&apos;s <em>Send to factory</em>, and get questions, reviews and failures as messages you can act on.
       </p>
+      {ingressOf(process.env) === "poll" ? (
+        <p className="text-pretty text-sm" data-slack-ingress="poll">
+          This factory accepts no calls from the internet, so it can send Slack messages but <code className="font-mono text-[13px]">/factory</code> and message buttons do not work. They need the dashboard behind a public address and{" "}
+          <code className="font-mono text-[13px]">FACTORY_INGRESS=webhook</code>.
+        </p>
+      ) : null}
       {connection ? <Status connection={connection} destination={destination} health={health} tone={state.tone} /> : null}
       <Step
         n={1}

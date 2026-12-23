@@ -586,7 +586,7 @@ export const warmSnapshots = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     retiredAt: timestamp("retired_at", { withTimezone: true }),
-    /** When Render confirmed the retired snapshot deleted; null on a `gone` row means reconcile still owes the delete. */
+    /** When the sandbox host confirmed the retired snapshot deleted; null on a `gone` row means reconcile still owes the delete. */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     leaseOwner: text("lease_owner"),
     heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
@@ -637,7 +637,7 @@ export const llmClosedTurns = pgTable("llm_closed_turns", {
 
 export const authTables = { user: users, session: sessions, account: accounts, verification: verifications, passkey: passkeys };
 
-/** One row per Workflow task run: how many attempts of it have started, since a plain Render task is not told its attempt number. */
+/** Read and written by no code since `task_runs` counts attempts. It stays because migrations are additive. */
 export const taskAttempts = pgTable(
   "task_attempts",
   {
@@ -647,6 +647,39 @@ export const taskAttempts = pgTable(
     lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("task_attempts_last_at").on(t.lastAt)],
+);
+
+export const taskRunState = pgEnum("task_run_state", ["pending", "running", "succeeded", "failed", "canceled"]);
+
+/**
+ * The task queue. A run waits here until a worker claims it, so work past the worker cap is only a longer list of pending
+ * rows. A running row is leased: a worker that stops renewing loses the run to the next claim.
+ */
+export const taskRuns = pgTable(
+  "task_runs",
+  {
+    id: text("id").primaryKey(),
+    task: text("task").notNull(),
+    args: jsonb("args").$type<unknown[]>().notNull(),
+    /** Cleared when a new run takes the key over after `TASK_KEY_MS`. */
+    idempotencyKey: text("idempotency_key").unique("task_runs_idempotency_key"),
+    state: taskRunState("state").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    runAfter: timestamp("run_after", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    leaseOwner: text("lease_owner"),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    result: jsonb("result"),
+    error: text("error"),
+  },
+  (t) => [
+    index("task_runs_pending").on(t.runAfter, t.createdAt).where(sql`state = 'pending'`),
+    index("task_runs_running").on(t.leaseUntil).where(sql`state = 'running'`),
+    index("task_runs_finished").on(t.finishedAt).where(sql`finished_at is not null`),
+    check("task_runs_lease", sql`(state = 'running') = (lease_owner is not null and lease_until is not null)`),
+  ],
 );
 
 export const heartbeats = pgTable("heartbeats", {

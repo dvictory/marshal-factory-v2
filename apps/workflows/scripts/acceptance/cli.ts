@@ -1,10 +1,11 @@
-import { renderSandboxApi, resolveWorkspaceId, SandboxClient, workflowSlug } from "@factory/sandbox";
+import { createDatabase } from "@factory/db";
+import { sandboxClient } from "../../src/services";
 import { type Args, gateRefusal, parseArgs } from "./args";
 import { systemClock } from "./clock";
 import { repoReader } from "./github";
 import type { Scenario } from "./model";
-import { localFaults, renderFaults } from "./faults";
-import { opsClient, renderRunTask, renderWorkflows } from "./ops";
+import { hostFaults, localFaults, queueControl, spawnCommand } from "./faults";
+import { opsClient, queuedRunTask } from "./ops";
 import { plan } from "./plan";
 import { type Outcome, type Ports, type Resume, run } from "./runner";
 import { SCENARIOS } from "./scenarios";
@@ -113,26 +114,12 @@ export async function main(argv: readonly string[], env: Env, io: Io, scenarios:
 }
 
 async function connect(env: Env, local: boolean): Promise<Ports> {
+  if (!env.DATABASE_URL) throw new Error(local ? "--local needs DATABASE_URL; load .verify/current/env" : "a live run needs the factory's DATABASE_URL; run it on the host");
   const repo = repoReader(env.ACCEPTANCE_REPO || DEFAULT_REPO, env.ACCEPTANCE_GITHUB_TOKEN || null);
-  const log = (line: string) => console.log(line);
-  if (local) {
-    if (!env.RENDER_LOCAL_DEV_URL) throw new Error("--local needs RENDER_LOCAL_DEV_URL; load .verify/current/env");
-    const workflows = renderWorkflows({ token: "local-dev", localDevUrl: env.RENDER_LOCAL_DEV_URL });
-    return { ops: opsClient(renderRunTask(workflows), "local"), repo, clock: systemClock, log, faults: localFaults(workflows) };
-  }
-  const token = env.RENDER_API_KEY;
-  if (!token) throw new Error("a live run needs RENDER_API_KEY");
-  const workflows = renderWorkflows({ token });
-  let sandboxes: Promise<SandboxClient> | undefined;
-  const sandboxClient = () =>
-    (sandboxes ??= resolveWorkspaceId(token, env.RENDER_WORKSPACE_ID)
-      .then((workspace) => new SandboxClient(renderSandboxApi(token, workspace)))
-      .catch((error: unknown) => {
-        sandboxes = undefined;
-        throw error;
-      }));
-  const faults = renderFaults({ apiKey: token, env, runs: workflows, sandboxes: sandboxClient });
-  return { ops: opsClient(renderRunTask(workflows), await workflowSlug(token, env)), repo, clock: systemClock, log, faults };
+  const database = createDatabase(env.DATABASE_URL, 2);
+  const runs = queueControl(database.db);
+  const faults = local ? localFaults(runs) : hostFaults({ env, runs, sandboxes: sandboxClient(database, env), command: spawnCommand });
+  return { ops: opsClient(queuedRunTask(database.db)), repo, clock: systemClock, log: (line) => console.log(line), faults };
 }
 
 const readFile = async (path: string) => {

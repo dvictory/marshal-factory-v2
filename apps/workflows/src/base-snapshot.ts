@@ -1,19 +1,15 @@
 import { schemaWaitMs } from "@factory/core";
 import { awaitSchema, baseSnapshotStore, createDatabase } from "@factory/db";
-import { buildBaseSnapshot, renderSandboxApi, resolveSandboxGroupId, resolveWorkspaceId, SandboxClient } from "@factory/sandbox";
+import { buildBaseSnapshot, incusConfig } from "@factory/sandbox";
+import { sandboxClient } from "./services";
 
 type Env = Record<string, string | undefined>;
 
 export async function runBuildBaseSnapshot(owner: string, env: Env = process.env) {
-  const { RENDER_API_KEY: apiKey, DATABASE_URL: databaseUrl } = env;
-  if (!apiKey || !databaseUrl) {
-    const missing = [apiKey ? null : "RENDER_API_KEY", databaseUrl ? null : "DATABASE_URL"].filter((name) => name !== null);
-    throw new Error(`buildBaseSnapshot needs ${missing.join(" and ")} in the environment`);
-  }
-  const workspaceId = await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID);
-  const sandboxes = new SandboxClient(renderSandboxApi(apiKey, workspaceId));
-  const groupId = await resolveSandboxGroupId(sandboxes, env.RENDER_SANDBOX_GROUP_ID);
-  const database = createDatabase(databaseUrl, 2);
+  if (!env.DATABASE_URL) throw new Error("buildBaseSnapshot needs DATABASE_URL in the environment");
+  const { groupId } = incusConfig(env);
+  const database = createDatabase(env.DATABASE_URL, 3);
+  const sandboxes = sandboxClient(database, env);
   try {
     await awaitSchema(database.pool, { waitMs: schemaWaitMs("buildBaseSnapshot") });
     const result = await buildBaseSnapshot({ sandboxes, store: baseSnapshotStore(database), groupId, owner });

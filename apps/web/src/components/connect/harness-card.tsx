@@ -34,7 +34,7 @@ function SignIn({ provider, label, login, now }: { provider: LoginProviderId; la
         <div className="flex min-w-0 flex-1 basis-44 flex-col gap-0.5">
           <span className="font-medium text-sm">Subscription</span>
           <span className="text-pretty text-muted-foreground text-xs">
-            Sign in once with your {ACCOUNT[provider]} account in a Render sign-in sandbox.{note ? ` ${note}` : null}
+            Sign in once with your {ACCOUNT[provider]} account in a sign-in sandbox.{note ? ` ${note}` : null}
           </span>
         </div>
         <form action={startLogin}>

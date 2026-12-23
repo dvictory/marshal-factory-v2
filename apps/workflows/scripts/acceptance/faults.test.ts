@@ -1,91 +1,62 @@
 import { describe, expect, test } from "bun:test";
 import { type SandboxApi, SandboxClient } from "@factory/sandbox";
 import { FAKE_DEFAULT_GROUP, FakeSandboxApi } from "@factory/testing";
-import { localFaults, renderFaults, type RunControl } from "./faults";
-
-const KEY = "rnd_test";
-
-function fakeRender(services: { id: string; name: string }[], restart = 202) {
-  const requests: { method: string; url: string; auth: string | null }[] = [];
-  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? "GET";
-    requests.push({ method, url, auth: new Headers(init?.headers).get("authorization") });
-    if (method === "GET" && url.startsWith("https://api.render.com/v1/services?")) return Response.json(services.map((service) => ({ service, cursor: "c" })));
-    if (method === "POST" && /\/v1\/services\/[^/]+\/restart$/.test(url)) return new Response(null, { status: restart });
-    return new Response("unexpected", { status: 500 });
-  }) as typeof fetch;
-  return { fetchFn, requests };
-}
+import { hostFaults, type HostFaultsDeps, localFaults, type RunControl, spawnCommand } from "./faults";
 
 function fakeRuns(attempts = 3) {
   const cancelled: string[] = [];
-  const runs: RunControl = { cancelTaskRun: async (id) => void cancelled.push(id), getTaskRun: async () => ({ attempts: Array.from({ length: attempts }, () => ({})), status: "canceled" }) };
+  const runs: RunControl = { cancel: async (id) => void cancelled.push(id), load: async (id) => (id === "trn-gone" ? null : { attempts, state: "canceled" }) };
   return { runs, cancelled };
 }
 
-const noSandboxes = () => Promise.reject(new Error("no sandbox call expected"));
+function live(over: Partial<HostFaultsDeps> = {}) {
+  const commands: (readonly string[])[] = [];
+  const api = new FakeSandboxApi();
+  const faults = hostFaults({ env: {}, runs: fakeRuns().runs, sandboxes: new SandboxClient(api as unknown as SandboxApi), command: async (argv) => void commands.push(argv), ...over });
+  return { api, commands, faults };
+}
 
-describe("renderFaults", () => {
-  test("restartWeb finds factory-web by name and type, then POSTs its restart, and an empty FACTORY_WEB_NAME keeps the default", async () => {
-    const { fetchFn, requests } = fakeRender([
-      { id: "srv-web", name: "factory-web" },
-      { id: "srv-other", name: "factory-web-staging" },
-    ]);
-    await renderFaults({ apiKey: KEY, env: { FACTORY_WEB_NAME: "" }, runs: fakeRuns().runs, sandboxes: noSandboxes, fetchFn }).restartWeb();
-    expect(requests).toEqual([
-      { method: "GET", url: "https://api.render.com/v1/services?name=factory-web&type=web_service&limit=100", auth: `Bearer ${KEY}` },
-      { method: "POST", url: "https://api.render.com/v1/services/srv-web/restart", auth: `Bearer ${KEY}` },
-    ]);
+describe("hostFaults", () => {
+  test("restartWeb restarts the web unit, and an empty FACTORY_WEB_UNIT keeps the default", async () => {
+    const { commands, faults } = live({ env: { FACTORY_WEB_UNIT: "" } });
+    await faults.restartWeb();
+    expect(commands).toEqual([["systemctl", "restart", "factory-web.service"]]);
   });
 
-  test("FACTORY_WEB_NAME picks another service", async () => {
-    const { fetchFn, requests } = fakeRender([{ id: "srv-b", name: "web-b" }]);
-    await renderFaults({ apiKey: KEY, env: { FACTORY_WEB_NAME: "web-b" }, runs: fakeRuns().runs, sandboxes: noSandboxes, fetchFn }).restartWeb();
-    expect(requests.map((r) => r.url)).toEqual(["https://api.render.com/v1/services?name=web-b&type=web_service&limit=100", "https://api.render.com/v1/services/srv-b/restart"]);
+  test("FACTORY_WEB_UNIT picks another unit, and anything that is not a unit name is refused before a command runs", async () => {
+    const { commands, faults } = live({ env: { FACTORY_WEB_UNIT: "factory-web@b.service" } });
+    await faults.restartWeb();
+    expect(commands).toEqual([["systemctl", "restart", "factory-web@b.service"]]);
+    expect(() => live({ env: { FACTORY_WEB_UNIT: "web; reboot" } })).toThrow("FACTORY_WEB_UNIT is not a systemd unit name");
   });
 
-  test.each([
-    [0, []],
-    [2, [
-      { id: "srv-1", name: "factory-web" },
-      { id: "srv-2", name: "factory-web" },
-    ]],
-  ] as const)("refuses to restart when %i services match, and POSTs nothing", async (count, services) => {
-    const { fetchFn, requests } = fakeRender([...services]);
-    const error = await renderFaults({ apiKey: KEY, env: {}, runs: fakeRuns().runs, sandboxes: noSandboxes, fetchFn }).restartWeb().catch((e: unknown) => e);
-    expect((error as Error).message).toBe(`${count} web services are named factory-web; set FACTORY_WEB_NAME to the one to restart`);
-    expect(requests.filter((r) => r.method === "POST")).toEqual([]);
+  test("a refused restart rejects with what the command said", async () => {
+    await expect(spawnCommand(["sh", "-c", "echo access denied >&2; exit 4"])).rejects.toThrow("exited 4: access denied");
+    await spawnCommand(["true"]);
   });
 
-  test("a refused restart throws with the status", async () => {
-    const { fetchFn } = fakeRender([{ id: "srv-web", name: "factory-web" }], 404);
-    await expect(renderFaults({ apiKey: KEY, env: {}, runs: fakeRuns().runs, sandboxes: noSandboxes, fetchFn }).restartWeb()).rejects.toThrow("POST /v1/services/srv-web/restart returned 404");
-  });
-
-  test("cancelRun cancels the named run and runAttempts counts its attempts", async () => {
+  test("cancelRun cancels the named run, and its attempts and state are read back", async () => {
     const { runs, cancelled } = fakeRuns(2);
-    const faults = renderFaults({ apiKey: KEY, env: {}, runs, sandboxes: noSandboxes, fetchFn: fakeRender([]).fetchFn });
+    const { faults } = live({ runs });
     await faults.cancelRun("trn-1");
     expect(cancelled).toEqual(["trn-1"]);
     expect(await faults.runAttempts("trn-1")).toBe(2);
     expect(await faults.runStatus("trn-1")).toBe("canceled");
+    await expect(faults.runStatus("trn-gone")).rejects.toThrow("no run trn-gone");
   });
 
   test("terminateSandbox ends the sandbox and sandboxStatus reads it back", async () => {
-    const api = new FakeSandboxApi();
+    const { api, faults } = live();
     const created = (await api.create({ sandboxGroupId: FAKE_DEFAULT_GROUP, name: "factory-turn" })) as { id: string };
-    const client = new SandboxClient(api as unknown as SandboxApi);
-    const faults = renderFaults({ apiKey: KEY, env: {}, runs: fakeRuns().runs, sandboxes: async () => client, fetchFn: fakeRender([]).fetchFn });
     expect(await faults.sandboxStatus(created.id)).toBe("running");
     await faults.terminateSandbox(created.id);
     expect(await faults.sandboxStatus(created.id)).toBe("terminated");
-    await expect(faults.terminateSandbox("not-a-sandbox")).rejects.toThrow("expected sbx-");
+    expect(() => faults.terminateSandbox("not-a-sandbox")).toThrow("expected sbx-");
   });
 });
 
 describe("localFaults", () => {
-  test("reaches the local run API and refuses what only Render has", async () => {
+  test("reaches the local queue and refuses what only a host has", async () => {
     const { runs, cancelled } = fakeRuns(1);
     const faults = localFaults(runs);
     await faults.cancelRun("local-run");

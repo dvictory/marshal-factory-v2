@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provisions the factory's base sandbox snapshot on Render's default image. Its sha256 identifies the build,
+# Provisions the factory's base sandbox snapshot on the image build-incus-image.sh makes. Its sha256 identifies the build,
 # so any edit here, a pin bump included, builds a new snapshot.
 set -euo pipefail
 
@@ -130,10 +130,20 @@ link_agent_skills() {
 	chmod 0755 "$(dirname "$skills")" "$skills"
 }
 
+# Holds the sha256 of the script that finished here, so an image that already ran this version is not provisioned twice.
+INSTALLED=$FACTORY_DIR/installed
+own_sha256() { sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1; }
+already_installed() { [ "$(cat "$INSTALLED" 2>/dev/null)" = "$(own_sha256)" ]; }
+
 home_dirs() { printf '%s\n' /root "$(runner_home)"; }
 
 install() {
 	[ "$(id -u)" = 0 ] || fail "install must run as root"
+	if already_installed; then
+		log "this version is already installed"
+		return
+	fi
+	rm -f "$INSTALLED"
 	have node || fail "node is missing from the base image"
 	local -a packages=("${BROWSER_PACKAGES[@]}")
 	have git || packages+=(ca-certificates git)
@@ -192,7 +202,7 @@ install() {
 	chown "$RUNNER:$RUNNER" "$WORKSPACE_DIR"
 	chown -R root:root "$FACTORY_DIR"
 	chmod -R a+rX,go-w "$FACTORY_DIR"
-	# Render's base image ships files under /usr/local (e.g. bin/doppler) that the runner can write; root runs from there.
+	# An image may ship files under /usr/local that the runner can write; root runs from there.
 	chown -hR root:root /usr/local
 	chmod -R go-w /usr/local
 
@@ -200,6 +210,7 @@ install() {
 	for home in $(home_dirs); do
 		for state in "${AGENT_HOME_STATE[@]}"; do rm -rf "${home:?}/$state"; done
 	done
+	own_sha256 >"$INSTALLED"
 }
 
 runner_writable() { as_runner test -w "$1"; }

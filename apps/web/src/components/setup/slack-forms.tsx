@@ -13,7 +13,7 @@ type Notify = { kind: "owner_dm" } | { kind: "channel"; id: string };
 
 const SAVED: Partial<Record<SlackFormState["kind"], string>> = {
   checking: "Saved. Checking the token with Slack.",
-  not_started: "Saved, but the check could not reach Render. Save again in a minute.",
+  not_started: "Saved, but the check could not reach the task queue. Save again in a minute.",
   repeated: "That form was already saved, so nothing changed.",
 };
 

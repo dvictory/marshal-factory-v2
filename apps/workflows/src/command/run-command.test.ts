@@ -234,7 +234,7 @@ describeDb("runCommand against Postgres", () => {
       return -1;
     };
     const after = stopper();
-    expect(await runCommand(commandDeps(verbKilled, tasks, { stop: after.stop }), RunCommandInput.parse({ job: c.job, attempt: c.attempt, id: killed })), "Render answers -1 when the driver verb itself was killed").toMatchObject({
+    expect(await runCommand(commandDeps(verbKilled, tasks, { stop: after.stop }), RunCommandInput.parse({ job: c.job, attempt: c.attempt, id: killed })), "the sandbox host answers -1 when the driver verb itself was killed").toMatchObject({
       outcome: "lost",
       exitCode: null,
     });

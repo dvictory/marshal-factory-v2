@@ -148,7 +148,7 @@ export function SettingsForm({ settings, revision: loadedRevision, connected }: 
           <SettingsRow
             label="Compute rate (USD an hour)"
             htmlFor="computeUsdPerHour"
-            help="What one sandbox costs per hour awake. Every compute estimate uses it, past jobs included. The default is Render's list price for a 1 CPU / 2 GB sandbox."
+            help="What one sandbox costs per hour awake. Every compute estimate uses it, past jobs included. The default is a cloud list price for a small sandbox, so set what your host costs to own and run."
           >
             {/* Text, not a number input: a number input shows the browser's decimal comma, while every price here reads with a point. */}
             <div className="flex items-center gap-1.5">

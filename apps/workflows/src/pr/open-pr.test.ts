@@ -666,7 +666,7 @@ describeDb("openPr against Postgres, a local sandbox, the real driver and a fake
   );
 
   test(
-    "a change set holding a submodule records pr.failed on the first attempt instead of burning Render's retries",
+    "a change set holding a submodule records pr.failed on the first attempt instead of burning the task's retries",
     async () => {
       const nested = "mkdir -p vendor/lib && cd vendor/lib && git init -q -b main && echo x > x.txt && git add -A && git -c user.email=a@b.c -c user.name=a commit -qm lib";
       const { claimed, input, github, prDeps } = await openPrInputAfterTurn(nested);
@@ -682,7 +682,7 @@ describeDb("openPr against Postgres, a local sandbox, the real driver and a fake
     async () => {
       const { claimed, input, github, prDeps, tasks, starts } = await openPrInputAfterTurn("printf 'HELLO\\n' > README.md");
       const down: typeof github.fetch = async (url, init) => (url.endsWith("/pulls") ? Response.json({ message: "Server Error" }, { status: 502 }) : github.fetch(url, init));
-      await expect(openPr(prDeps(undefined, down), input, attempt), "an earlier attempt leaves it to Render's retry").rejects.toThrow("returned 502");
+      await expect(openPr(prDeps(undefined, down), input, attempt), "an earlier attempt leaves it to the queue's retry").rejects.toThrow("returned 502");
       expect(await facts(claimed.job, "pr.failed")).toHaveLength(0);
       await expect(openPr(prDeps(undefined, down), input, { runId: "trn-pr", last: true })).rejects.toThrow("returned 502");
       expect((await facts(claimed.job, "pr.failed")).map((e) => (e.payload as { reason: string }).reason)).toEqual(["open_failed"]);

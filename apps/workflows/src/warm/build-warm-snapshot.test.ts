@@ -128,7 +128,7 @@ describeDb("a warm snapshot built in a local sandbox from a real clone", () => {
   );
 });
 
-describeDb("warm snapshot builds against Postgres and a fake Render", () => {
+describeDb("warm snapshot builds against Postgres and a fake sandbox host", () => {
   let database: TestDatabase;
   let pg: Database;
   const group = SandboxGroupId.parse(FAKE_DEFAULT_GROUP);
@@ -289,7 +289,7 @@ describeDb("warm snapshot builds against Postgres and a fake Render", () => {
     expect(await getWarmSnapshotBuild(pg.db, stale.lease.id)).toMatchObject({ status: "failed", error: expect.stringContaining("abandoned stale") });
   });
 
-  test("a build for a new key retires the older snapshot and deletes it on Render; a delete Render refuses is retried later", async () => {
+  test("a build for a new key retires the older snapshot and deletes it on the host; a delete the host refuses is retried later", async () => {
     const repo = await repoWith(recipe, "1".repeat(64));
     const first = await buildWarmSnapshot(deps(), { repo, rebuild: false });
     if (first.outcome !== "built") throw new Error("expected a build");
@@ -306,7 +306,7 @@ describeDb("warm snapshot builds against Postgres and a fake Render", () => {
     expect(await undeletedWarmSnapshots(pg.db, 10)).toEqual([]);
   });
 
-  test("a job sandbox starts from the warm snapshot, and from the base once Render no longer has it or the recipe differs", async () => {
+  test("a job sandbox starts from the warm snapshot, and from the base once the sandbox host no longer has it or the recipe differs", async () => {
     const repo = await repoWith(recipe);
     const built = await buildWarmSnapshot(deps(), { repo, rebuild: false });
     if (built.outcome !== "built") throw new Error("expected a build");
@@ -331,7 +331,7 @@ describeDb("warm snapshot builds against Postgres and a fake Render", () => {
     api.deleteSnapshot(gone);
   }
 
-  test("a base snapshot Render no longer has retires the base row, leaves no warm row, and never exhausts the warm key", async () => {
+  test("a base snapshot the sandbox host no longer has retires the base row, leaves no warm row, and never exhausts the warm key", async () => {
     const repo = await repoWith(recipe);
     const target = await loadWarmTarget(pg.db, repo);
     if (!target) throw new Error("no target");

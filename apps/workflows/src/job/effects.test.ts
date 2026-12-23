@@ -106,7 +106,7 @@ describeDb("the merge, revert and comment effects", () => {
 
     const gets: number[] = [];
     const counted = { ...deps, log: (msg: string, fields?: Record<string, unknown>) => void (msg === "github.reads" && gets.push(fields?.gets as number)) };
-    expect(await advanceJob(counted, { job: c.job }), "Render's retry of the same run performs the same attempt again, then watches main").toMatchObject({ waiting: "watch" });
+    expect(await advanceJob(counted, { job: c.job }), "the queue's retry of the same run performs the same attempt again, then watches main").toMatchObject({ waiting: "watch" });
     expect(Math.max(...gets), "the replay run stays within 8 GETs").toBeLessThanOrEqual(8);
     expect(puts(github), "the replay finds our merge and sends no second PUT").toHaveLength(1);
     expect((await jobFacts(c, "merge.recorded")).map((e) => e.payload)).toEqual([

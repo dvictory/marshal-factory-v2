@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts a disposable local factory: Postgres in Docker, `render workflows dev` with the local service, and `next start`.
+# Starts a disposable local factory: Postgres in Docker, the queue worker with a fake sandbox, and `next start`.
 set -eu
 . "$(dirname "$0")/lib.sh"
 
@@ -11,7 +11,6 @@ if [ -f "$VERIFY_ROOT/current/env" ]; then
 fi
 
 command -v docker >/dev/null || die "docker is not on PATH"
-command -v render >/dev/null || die "the render CLI is not on PATH (brew install render)"
 docker info >/dev/null 2>&1 || die "Docker is not running"
 
 # A run that never reached down.sh leaves its Postgres. Each container names its checkout, so this checkout's leftovers
@@ -33,8 +32,6 @@ trap 'exit 130' INT HUP TERM
 
 free_port() { bun -e 'const s = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } }); console.log(s.port); s.stop(true);'; }
 WEB_PORT=$(free_port)
-WORKFLOWS_PORT=$(free_port)
-[ "$WEB_PORT" != "$WORKFLOWS_PORT" ] || WORKFLOWS_PORT=$(free_port)
 # Nothing listens here until a check starts scripts/fake-github.ts; until then the dashboard reads GitHub as unreachable.
 GITHUB_PORT=$(free_port)
 # Likewise for scripts/fake-identity.ts, which plays Sign in with Slack and Linear OAuth for account linking.
@@ -42,8 +39,7 @@ IDENTITY_PORT=$(free_port)
 LINEAR_PORT=$(free_port)
 
 PG=factory-verify-$RUN_ID
-# render workflows dev ignores idempotency keys, so a kick Render would dedupe runs again here, each run in its own
-# process with its own pool. About 50 jobs reach the default 100 connections.
+# Each task attempt is its own process with its own pool, so a busy run passes the default 100 connections.
 docker run -d --rm --name "$PG" --label factory-verify="$RUN_ID" --label factory-verify.root="$REPO_ROOT" -e POSTGRES_PASSWORD=verify -p 127.0.0.1::5432 postgres:17 -c max_connections=400 >/dev/null
 PG_PORT=$(docker port "$PG" 5432/tcp | head -1 | awk -F: '{print $NF}')
 
@@ -51,16 +47,14 @@ cat >"$RUN_DIR/env" <<EOF
 VERIFY_RUN_ID=$RUN_ID
 VERIFY_PG_CONTAINER=$PG
 VERIFY_WEB_PORT=$WEB_PORT
-VERIFY_WORKFLOWS_PORT=$WORKFLOWS_PORT
 VERIFY_BASE_URL=http://localhost:$WEB_PORT
 VERIFY_GIT_HEAD=$(git rev-parse HEAD)
 VERIFY_GIT_DIRTY=$(git status --porcelain | wc -l | tr -d ' ')
 DATABASE_URL=postgres://postgres:verify@127.0.0.1:$PG_PORT/postgres
 FACTORY_ENCRYPTION_KEY=verify-only-key-$RUN_ID-padding
-RENDER_API_KEY=local-dev
-FACTORY_WORKFLOW_SLUG=local
-RENDER_USE_LOCAL_DEV=true
-RENDER_LOCAL_DEV_URL=http://localhost:$WORKFLOWS_PORT
+FACTORY_LOCAL_DEV=true
+FACTORY_INGRESS=webhook
+FACTORY_PUBLIC_URL=http://localhost:$WEB_PORT
 FACTORY_LOCAL_GITHUB_API_URL=http://127.0.0.1:$GITHUB_PORT
 FACTORY_LOCAL_IDENTITY_URL=http://127.0.0.1:$IDENTITY_PORT
 FACTORY_LOCAL_LINEAR_API_URL=http://127.0.0.1:$LINEAR_PORT/graphql
@@ -75,13 +69,9 @@ FACTORY_LLM_URL=http://127.0.0.1:$WEB_PORT/api/llm
 FACTORY_LOCAL_AGENT_DELAY_MS=${FACTORY_LOCAL_AGENT_DELAY_MS:-400}
 FACTORY_LOCAL_SANDBOX_ROOT=$RUN_DIR/sandbox
 EOF
-# Tuning knobs at the defaults .env.example documents. FACTORY_WORKFLOW_NAME reads an empty value as a name, not as unset.
-cat >>"$RUN_DIR/env" <<EOF
-FACTORY_MAX_RUNNING_JOBS=3
-FACTORY_WORKFLOW_NAME=factory-workflows
-EOF
+echo "FACTORY_MAX_RUNNING_JOBS=3" >>"$RUN_DIR/env"
 # Every other runtime variable is set empty, which each reader treats as unset, so a .env file that next would load cannot fill it in.
-for name in RENDER RENDER_EXTERNAL_URL $(sed -n 's/^\([A-Z_]*\)=.*/\1/p' "$REPO_ROOT/.env.example"); do
+for name in $(sed -n 's/^\([A-Z_]*\)=.*/\1/p' "$REPO_ROOT/.env.example"); do
   grep -q "^$name=" "$RUN_DIR/env" || echo "$name=" >>"$RUN_DIR/env"
 done
 [ -z "${FACTORY_LOCAL_FIXTURE:-}" ] || echo "FACTORY_LOCAL_FIXTURE=$FACTORY_LOCAL_FIXTURE" >>"$RUN_DIR/env"
@@ -133,23 +123,24 @@ start_server() {
     for _ in $(seq 1 50); do [ -s "$RUN_DIR/$name.pid" ] && return; sleep 0.1; done
     die "$name never started under launchd. See $RUN_DIR/logs/$name.log"
   fi
-  set -m
-  (cd "$dir" && clean "$@") </dev/null >"$RUN_DIR/logs/$name.log" 2>&1 &
-  echo $! >"$RUN_DIR/$name.pid"
-  set +m
+  # setsid, not `set -m`: job control needs a terminal, which an agent's shell does not have.
+  VERIFY_RUN_DIR="$RUN_DIR" setsid "$REPO_ROOT/.claude/skills/verify/scripts/serve.sh" "$name" "$dir" "$@" </dev/null >"$RUN_DIR/logs/$name.log" 2>&1 &
+  for _ in $(seq 1 50); do [ -s "$RUN_DIR/$name.pid" ] && return; sleep 0.1; done
+  die "$name never started. See $RUN_DIR/logs/$name.log"
 }
-start_server workflows "$REPO_ROOT" render workflows dev --port "$WORKFLOWS_PORT" --env-file "$RUN_DIR/env" -o text --confirm -- bun --no-env-file apps/workflows/src/dev/local.ts
+start_server workflows "$REPO_ROOT" bun --no-env-file apps/workflows/src/dev/local.ts
 start_server web "$REPO_ROOT/apps/web" bunx next start -p "$WEB_PORT"
 
 for _ in $(seq 1 60); do
-  grep -q "Workflow server listening" "$RUN_DIR/logs/workflows.log" 2>/dev/null && curl -sf "$VERIFY_BASE_URL/api/health" >/dev/null 2>&1 && break
-  alive "$RUN_DIR/workflows.pid" || die "the workflow server exited. See $RUN_DIR/logs/workflows.log"
+  grep -q "worker started" "$RUN_DIR/logs/workflows.log" 2>/dev/null && curl -sf "$VERIFY_BASE_URL/api/health" >/dev/null 2>&1 && break
+  alive "$RUN_DIR/workflows.pid" || die "the queue worker exited. See $RUN_DIR/logs/workflows.log"
   alive "$RUN_DIR/web.pid" || die "the dashboard exited. See $RUN_DIR/logs/web.log"
   sleep 1
 done
+grep -q "worker started" "$RUN_DIR/logs/workflows.log" || die "the queue worker never started. See $RUN_DIR/logs/workflows.log"
 curl -sf "$VERIFY_BASE_URL/api/health" >/dev/null || die "the dashboard never became healthy. See $RUN_DIR/logs/web.log"
 
 clean bun --no-env-file "$REPO_ROOT/.claude/skills/verify/scripts/sign-in.ts" "$RUN_DIR/owner.json" >"$RUN_DIR/logs/sign-in.log" 2>&1 || die "owner sign-in failed. See $RUN_DIR/logs/sign-in.log"
 
 started=1
-echo "verify: up. Dashboard $VERIFY_BASE_URL, workflows :$WORKFLOWS_PORT, evidence in $RUN_DIR/evidence"
+echo "verify: up. Dashboard $VERIFY_BASE_URL, evidence in $RUN_DIR/evidence"

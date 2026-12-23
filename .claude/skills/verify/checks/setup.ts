@@ -77,7 +77,7 @@ try {
   await page.waitForURL((url) => url.pathname === "/setup/encryption-key");
   await page.locator('[data-key-backup="none"]').waitFor();
   const keyPage = await page.locator("main").innerText();
-  if (!keyPage.includes("factory-shared") || keyPage.includes(env.FACTORY_ENCRYPTION_KEY ?? "no key in the run env")) throw new Error("the key page must name factory-shared and never show the key");
+  if (!keyPage.includes("factory.env") || keyPage.includes(env.FACTORY_ENCRYPTION_KEY ?? "no key in the run env")) throw new Error("the key page must name factory.env and never show the key");
   await capture("02d-key-not-backed-up", "main");
   await page.getByRole("button", { name: "I've saved it" }).click();
   await page.locator('[data-key-backup="confirmed"]').waitFor();

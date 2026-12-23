@@ -1,10 +1,10 @@
-import { TurnId } from "@factory/core";
+import { llmUrlOf, TurnId } from "@factory/core";
 import { createDatabase, sealingKeysFrom, storedGitHubApp } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { describeDb, freshDatabase, type TestDatabase } from "@factory/testing";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { noCrash } from "./turn/crash";
-import { jobEgress, llmBaseUrl, prSecrets, withPrDeps, withTurnDeps } from "./services";
+import { jobEgress, prSecrets, withPrDeps, withTurnDeps } from "./services";
 
 describeDb("a task on a database its code has not migrated yet", () => {
   let database: TestDatabase;
@@ -14,10 +14,7 @@ describeDb("a task on a database its code has not migrated yet", () => {
     database = await freshDatabase({});
     env = {
       DATABASE_URL: database.url,
-      RENDER_API_KEY: "rnd_test",
-      RENDER_WORKSPACE_ID: "tea-test",
-      RENDER_SANDBOX_GROUP_ID: "sbg-test",
-      FACTORY_WORKFLOW_SLUG: "factory-workflows-test",
+      FACTORY_SANDBOX_GROUP_ID: "sbg-test",
       FACTORY_PUBLIC_URL: "https://factory.test",
       FACTORY_ENCRYPTION_KEY: "k".repeat(32),
     };
@@ -35,7 +32,7 @@ describeDb("a task on a database its code has not migrated yet", () => {
     }
   };
 
-  test("runTurn waits for web's pre-deploy migration instead of migrating itself", async () => {
+  test("runTurn waits for the web unit's migration instead of migrating itself", async () => {
     const task = withTurnDeps({ crash: noCrash }, (deps) => storedGitHubApp(deps.db), env);
     await Bun.sleep(2_500);
     expect(await migrationsTable(), "the task has not migrated").toBeNull();
@@ -52,9 +49,15 @@ describeDb("a task on a database its code has not migrated yet", () => {
 });
 
 test("job sandboxes reach the model through the factory's proxy, not api.anthropic.com", () => {
-  const base = llmBaseUrl("https://factory-web.onrender.com");
-  expect(base).toBe("https://factory-web.onrender.com/api/llm");
-  expect(jobEgress(base)).toEqual({ type: "allow-list", hosts: ["factory-web.onrender.com", "registry.npmjs.org", "github.com", "codeload.github.com"] });
+  const base = llmUrlOf({ FACTORY_PUBLIC_URL: "https://factory.example" });
+  expect(base).toBe("https://factory.example/api/llm");
+  expect(jobEgress(base)).toEqual({ type: "allow-list", hosts: ["factory.example", "registry.npmjs.org", "github.com", "codeload.github.com"] });
+});
+
+test("behind the egress gateway, job sandboxes reach the proxy by the name only the gateway serves", () => {
+  const base = llmUrlOf({ FACTORY_PUBLIC_URL: "http://factory.lan:3000", FACTORY_LLM_URL: "http://llm.factory.internal/api/llm" });
+  expect(jobEgress(base)).toMatchObject({ hosts: expect.arrayContaining(["llm.factory.internal"]) });
+  expect(jobEgress(base)).not.toMatchObject({ hosts: expect.arrayContaining(["factory.lan"]) });
 });
 
 test("prSecrets names each value of the job's provider credential once", () => {

@@ -1,7 +1,6 @@
 import { HARNESSES, type HarnessId, SnapshotId, type SandboxId, TurnId, turnPrompt } from "@factory/core";
 import { type AgentEvent, parseLine } from "@factory/events";
-import { Render } from "@renderinc/sdk";
-import { BASE_SCRIPT_PATH, BUILDER_EGRESS, FACTORY_DIR, resolveWorkspaceId, SandboxClient, verifyBase } from "@factory/sandbox";
+import { BASE_SCRIPT_PATH, BUILDER_EGRESS, FACTORY_DIR, incusSandboxes, SandboxClient, verifyBase } from "@factory/sandbox";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -16,8 +15,6 @@ const { values: args } = parseArgs({
     "record-fixtures": { type: "boolean", default: false },
   },
 });
-const renderKey = process.env.RENDER_API_KEY;
-if (!renderKey) throw new Error("usage: RENDER_API_KEY=… bun live-harnesses.ts [--snapshot snp-…] [--runs 3] [--record-fixtures]");
 const RUNS = Number(args.runs);
 
 type Harness = Exclude<HarnessId, "claude">;
@@ -35,8 +32,8 @@ const WORKSPACE = "/workspace/demo";
 const t0 = Date.now();
 const log = (msg: string, fields: Record<string, unknown> = {}) => console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(7)}s`, msg, Object.keys(fields).length ? JSON.stringify(fields) : "");
 
-const render = new Render({ token: renderKey, ownerId: await resolveWorkspaceId(renderKey, process.env.RENDER_WORKSPACE_ID), useLocalDev: false });
-const sandboxes = new SandboxClient(render.sandboxes);
+const incus = incusSandboxes(process.env);
+const sandboxes = new SandboxClient(incus);
 const groupId = await sandboxes.defaultGroupId();
 await buildDriver();
 const bundle = loadDriverBundle();
@@ -128,7 +125,7 @@ try {
   }
 } finally {
   for (const id of created) await sandboxes.terminate(id).catch((error: unknown) => log("terminate failed", { id, error: String(error) }));
-  if (builtSnapshot) await render.sandboxes.snapshots.delete({ sandboxGroupId: groupId, snapshotId: builtSnapshot }).then(() => log("snapshot deleted", { builtSnapshot }), (error: unknown) => log("snapshot delete failed", { error: String(error) }));
+  if (builtSnapshot) await incus.snapshots.delete({ sandboxGroupId: groupId, snapshotId: builtSnapshot }).then(() => log("snapshot deleted", { builtSnapshot }), (error: unknown) => log("snapshot delete failed", { error: String(error) }));
 }
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? null;

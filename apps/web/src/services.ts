@@ -1,7 +1,7 @@
-import { type BoardCard, boardCard, localWorkflowsRequested, type TaskStarter } from "@factory/core";
-import { createDatabase, type Database, listBoard, type SealingKeys, sealingKeysFrom } from "@factory/db";
+import { type BoardCard, boardCard, localFactoryRequested, type TaskStarter } from "@factory/core";
+import { createDatabase, type Database, listBoard, pgTasks, type SealingKeys, sandboxTurns, sealingKeysFrom } from "@factory/db";
 import { createLens, LENS_LIMITS, type Lens, type LensOptions, loadLensScript } from "@factory/driver/lens";
-import { localSandboxRoot, renderSandboxApi, renderTasks, resolveWorkspaceId, workflowSlug } from "@factory/sandbox";
+import { incusSandboxes, localSandboxRoot } from "@factory/sandbox";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { LLM_LIMITS, type LlmProxyDeps, noOpenCalls } from "./llm/proxy";
 /** Below checkHealth's outer deadline, so the driver retires a stalled connection before the probe gives up on it. */
 export const DRIVER_TIMEOUT_MS = 1_500;
 
-function env(name: "DATABASE_URL" | "RENDER_API_KEY" | "ANTHROPIC_API_KEY"): string {
+function env(name: "DATABASE_URL" | "ANTHROPIC_API_KEY"): string {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is not set`);
   return value;
@@ -45,18 +45,9 @@ export function liveBoard(): SharedRead<BoardCard[]> {
   return shared.factoryBoard;
 }
 
-let starter: Promise<TaskStarter> | undefined;
+export const tasks = (): Promise<TaskStarter> => Promise.resolve(pgTasks(db().db));
 
-export function tasks(): Promise<TaskStarter> {
-  const apiKey = env("RENDER_API_KEY");
-  starter ??= workflowSlug(apiKey, process.env).then((slug) => renderTasks(apiKey, slug, { localDev: localWorkflowsRequested(process.env) }));
-  starter.catch(() => {
-    starter = undefined;
-  });
-  return starter;
-}
-
-let sandboxLens: Promise<Lens> | undefined;
+let sandboxLens: Lens | undefined;
 
 /** `next start` runs in apps/web, and a bundled module has no stable import.meta.url. */
 export function lensDist(cwd = process.cwd()): string {
@@ -66,18 +57,10 @@ export function lensDist(cwd = process.cwd()): string {
   return found;
 }
 
-async function renderLens(opts: LensOptions): Promise<Lens> {
-  const apiKey = env("RENDER_API_KEY");
-  return createLens(renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, process.env.RENDER_WORKSPACE_ID)), opts);
-}
-
-/** Locally the sandboxes are the local workflow server's directories, so the Lens reads them there instead of on Render. */
-export function lens(): Promise<Lens> {
+/** Locally the sandboxes are the local worker's directories, so the Lens reads them there instead of on the sandbox host. */
+export async function lens(): Promise<Lens> {
   const opts: LensOptions = { clock: () => new Date(), script: () => loadLensScript(lensDist()) };
-  sandboxLens ??= localWorkflowsRequested(process.env) ? Promise.resolve(localLens(localSandboxRoot(process.env), opts)) : renderLens(opts);
-  sandboxLens.catch(() => {
-    sandboxLens = undefined;
-  });
+  sandboxLens ??= localFactoryRequested(process.env) ? localLens(localSandboxRoot(process.env), opts) : createLens(incusSandboxes(process.env, sandboxTurns(db())), opts);
   return sandboxLens;
 }
 

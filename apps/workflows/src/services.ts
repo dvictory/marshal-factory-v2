@@ -1,4 +1,4 @@
-import { BRIEF_SCHEMA_WAIT_MS, HARNESSES, JOB_LIMITS, keptSandboxMs, LLM_TOKEN_PATTERN, type ProviderId, retentionPolicy, type RepoFullName, schemaWaitMs, type TaskStarter, type TurnId } from "@factory/core";
+import { BRIEF_SCHEMA_WAIT_MS, HARNESSES, JOB_LIMITS, ingressOf, keptSandboxMs, LLM_TOKEN_PATTERN, llmUrlOf, type ProviderId, publicUrlOf, retentionPolicy, type RepoFullName, schemaWaitMs, type TaskStarter, type TurnId } from "@factory/core";
 import {
   awaitSchema,
   connectionMethod,
@@ -9,6 +9,8 @@ import {
   harnessOfTurn,
   llmTurnToken,
   loadSettings,
+  pgTasks,
+  sandboxTurns,
   type SealingKeys,
   sealingKeysFrom,
   unsealConnection,
@@ -20,7 +22,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type AppCredentials, cloneAccess, gitHubApp, GitHubError, gitHubFetch, prReader, type PrReader, pullRequests, RATE_LIMIT_RETRY, type RetryPolicy, type Secret } from "@factory/github";
 import { linearEndpoint } from "@factory/sources/link";
 import { linearConnection, sourceLinks } from "./sources/links";
-import { baseProvision, type NetworkPolicy, renderSandboxApi, renderTasks, resolveSandboxGroupId, resolveWorkspaceId, SandboxClient, webServiceUrl, workflowSlug } from "@factory/sandbox";
+import { baseProvision, incusConfig, incusSandboxes, type NetworkPolicy, SandboxClient } from "@factory/sandbox";
 import type { ChecksDeps } from "./checks/run-checks";
 import type { CommandCrashHook } from "./command/crash";
 import type { CommandDeps } from "./command/run-command";
@@ -47,8 +49,6 @@ import { type CloneCredential, type ConnectionStore, type RepoAccess, TURN_TIMIN
 type Env = Record<string, string | undefined>;
 
 export const jobEgress = (llmBaseUrl: string): NetworkPolicy => ({ type: "allow-list", hosts: [new URL(llmBaseUrl).hostname, "registry.npmjs.org", "github.com", "codeload.github.com"] });
-
-export const llmBaseUrl = (publicUrl: string) => new URL("/api/llm", publicUrl).toString();
 
 export type ProviderSecrets = { provider: ProviderId; values: readonly HandedSecret[] };
 
@@ -81,12 +81,12 @@ const LLM_SETTLE_MS = 15_000;
 
 const required = (env: Env, ...names: string[]) => {
   const missing = names.filter((name) => !env[name]);
-  if (missing.length) throw new Error(`the Workflow service needs ${missing.join(", ")} in its environment`);
+  if (missing.length) throw new Error(`the worker needs ${missing.join(", ")} in its environment`);
 };
 
 const log = (msg: string, fields: Record<string, unknown> = {}) => console.error(JSON.stringify({ level: "info", component: "turn", msg, ...fields }));
 
-/** Web's pre-deploy command migrates; the two services deploy apart, so a task waits for the schema its code expects. */
+/** The web unit migrates before it starts; the two units restart apart, so a task waits for the schema its code expects. */
 async function openCurrentDatabase(url: string, poolSize: number, waitMs: number): Promise<Database> {
   const database = createDatabase(url, poolSize);
   try {
@@ -97,6 +97,8 @@ async function openCurrentDatabase(url: string, poolSize: number, waitMs: number
     throw error;
   }
 }
+
+export const sandboxClient = (database: Database, env: Env): SandboxClient => new SandboxClient(incusSandboxes(env, sandboxTurns(database)));
 
 export function cloneSource(db: Db, env: Env): WorkspaceSource {
   const app = async () => {
@@ -140,15 +142,15 @@ export interface RunOptions {
   schemaWaitMs?: number;
 }
 
-async function turnDepsOf(db: Db, sandboxes: SandboxClient, tasks: TaskStarter, publicUrl: string, { crash, workspace = "clone" }: RunOptions, env: Env): Promise<TurnDeps> {
+async function turnDepsOf(db: Db, sandboxes: SandboxClient, { crash, workspace = "clone" }: RunOptions, env: Env): Promise<TurnDeps> {
   const sealingKeys = sealingKeysFrom(env);
-  const baseUrl = llmBaseUrl(publicUrl);
+  const baseUrl = llmUrlOf(env);
   return {
     db,
     sandboxes,
-    groupId: await resolveSandboxGroupId(sandboxes, env.RENDER_SANDBOX_GROUP_ID),
+    groupId: incusConfig(env).groupId,
     provisionHash: baseProvision().hash,
-    tasks,
+    tasks: pgTasks(db),
     maxRunning: (await loadSettings(db)).maxRunning,
     networkPolicy: jobEgress(baseUrl),
     sandboxEnv: {},
@@ -165,30 +167,26 @@ async function turnDepsOf(db: Db, sandboxes: SandboxClient, tasks: TaskStarter, 
   };
 }
 
-const TURN_ENV = ["DATABASE_URL", "RENDER_API_KEY", "FACTORY_ENCRYPTION_KEY"] as const;
+const TURN_ENV = ["DATABASE_URL", "FACTORY_PUBLIC_URL", "FACTORY_ENCRYPTION_KEY"] as const;
 
 export async function withTurnDeps<T>(options: RunOptions, run: (deps: TurnDeps) => Promise<T>, env: Env = process.env): Promise<T> {
   required(env, ...TURN_ENV);
-  const apiKey = env.RENDER_API_KEY as string;
-  const publicUrl = await webServiceUrl(apiKey, env);
-  const sandboxes = new SandboxClient(renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID)));
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 3, options.schemaWaitMs ?? BRIEF_SCHEMA_WAIT_MS);
   try {
-    return await run(await turnDepsOf(database.db, sandboxes, renderTasks(apiKey, await workflowSlug(apiKey, env)), publicUrl, options, env));
+    return await run(await turnDepsOf(database.db, sandboxClient(database, env), options, env));
   } finally {
     await database.end();
   }
 }
 
 export async function withPrDeps<T>(run: (deps: PrDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY");
-  const apiKey = env.RENDER_API_KEY as string;
+  required(env, "DATABASE_URL");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("openPr"));
   try {
     return await run({
       db: database.db,
-      tasks: renderTasks(apiKey, await workflowSlug(apiKey, env)),
-      sandboxes: new SandboxClient(renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID))),
+      tasks: pgTasks(database.db),
+      sandboxes: sandboxClient(database, env),
       driver: {},
       async pullRequests(turn, handed) {
         const keys = sealingKeysFrom(env);
@@ -215,8 +213,6 @@ export interface JobWiring extends SandboxWiring {
   /** advanceJob follows a stopped turn itself (its runTurn run was cancelled), so it carries what runTurn's loop needs. */
   turnDeps: () => Promise<TurnDeps>;
   prReader: () => Promise<PrReader | null>;
-  /** Absent in local dev, where only `FACTORY_PUBLIC_URL` names the dashboard. */
-  publicUrl?: () => Promise<string | null>;
 }
 
 export async function jobDepsOf(wiring: JobWiring, runId: string, crash: JobCrashHook, env: Env): Promise<JobDeps> {
@@ -238,7 +234,7 @@ export async function jobDepsOf(wiring: JobWiring, runId: string, crash: JobCras
     },
     prReader,
     links: sourceLinks(wiring.db, { github: prReader, linear: () => linearConnection(wiring.db, sealingKeysFrom(env), { endpoint: linearEndpoint(env) }) }),
-    publicUrl: wiring.publicUrl ?? (async () => env.FACTORY_PUBLIC_URL ?? null),
+    publicUrl: async () => env.FACTORY_PUBLIC_URL || null,
     crash,
     clock: () => new Date(),
     sleep: (ms) => sleep(ms),
@@ -261,19 +257,15 @@ export function commandDepsOf(wiring: SandboxWiring, crash: CommandCrashHook): C
 
 export async function withJobDeps<T>(runId: string, crash: JobCrashHook, run: (deps: JobDeps) => Promise<T>, env: Env = process.env): Promise<T> {
   required(env, ...TURN_ENV);
-  const apiKey = env.RENDER_API_KEY as string;
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("advanceJob"));
-  const tasks = renderTasks(apiKey, await workflowSlug(apiKey, env));
-  const sandboxes = new SandboxClient(renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID)));
+  const sandboxes = sandboxClient(database, env);
   try {
-    let publicUrl: Promise<string | null> | undefined;
     const wiring: JobWiring = {
       db: database.db,
-      tasks,
+      tasks: pgTasks(database.db),
       sandboxes,
-      turnDeps: async () => turnDepsOf(database.db, sandboxes, tasks, await webServiceUrl(apiKey, env), { crash: noCrash }, env),
+      turnDeps: () => turnDepsOf(database.db, sandboxes, { crash: noCrash }, env),
       prReader: () => readerOf(database.db, env, REACTOR_READ_RETRY),
-      publicUrl: () => (publicUrl ??= webServiceUrl(apiKey, env).catch(() => null)),
     };
     return await run(await jobDepsOf(wiring, runId, crash, env));
   } finally {
@@ -287,34 +279,30 @@ export function withChecksDeps<T>(crash: ChecksDeps["crash"], run: (deps: Checks
 }
 
 export async function withCommandDeps<T>(crash: CommandCrashHook, run: (deps: CommandDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY");
-  const apiKey = env.RENDER_API_KEY as string;
+  required(env, "DATABASE_URL");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("runCommand"));
-  const sandboxes = new SandboxClient(renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID)));
   try {
-    return await run(commandDepsOf({ db: database.db, tasks: renderTasks(apiKey, await workflowSlug(apiKey, env)), sandboxes }, crash));
+    return await run(commandDepsOf({ db: database.db, tasks: pgTasks(database.db), sandboxes: sandboxClient(database, env) }, crash));
   } finally {
     await database.end();
   }
 }
 
 export async function withConfigureWebhookDeps<T>(run: (deps: ConfigureWebhookDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY", "FACTORY_ENCRYPTION_KEY");
-  const publicUrl = await webServiceUrl(env.RENDER_API_KEY as string, env);
+  required(env, "DATABASE_URL", "FACTORY_PUBLIC_URL", "FACTORY_ENCRYPTION_KEY");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("configureWebhook"));
   try {
-    return await run({ db: database.db, keys: sealingKeysFrom(env), publicUrl });
+    return await run({ db: database.db, keys: sealingKeysFrom(env), publicUrl: publicUrlOf(env) });
   } finally {
     await database.end();
   }
 }
 
 export async function withConnectLinearDeps<T>(run: (deps: ConnectLinearDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY", "FACTORY_ENCRYPTION_KEY");
-  const publicUrl = await webServiceUrl(env.RENDER_API_KEY as string, env);
+  required(env, "DATABASE_URL", "FACTORY_PUBLIC_URL", "FACTORY_ENCRYPTION_KEY");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 1, schemaWaitMs("connectLinear"));
   try {
-    return await run({ db: database.db, keys: sealingKeysFrom(env), publicUrl, endpoint: linearEndpoint(env) });
+    return await run({ db: database.db, keys: sealingKeysFrom(env), webhookOrigin: ingressOf(env) === "webhook" ? publicUrlOf(env) : null, endpoint: linearEndpoint(env) });
   } finally {
     await database.end();
   }
@@ -331,14 +319,13 @@ export async function withConnectSlackDeps<T>(run: (deps: ConnectSlackDeps) => P
 }
 
 export async function withSlackSyncDeps<T>(runId: string, run: (deps: SlackSyncDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY", "FACTORY_ENCRYPTION_KEY");
-  const baseUrl = env.FACTORY_PUBLIC_URL ?? (await webServiceUrl(env.RENDER_API_KEY as string, env));
+  required(env, "DATABASE_URL", "FACTORY_PUBLIC_URL", "FACTORY_ENCRYPTION_KEY");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 1, schemaWaitMs("slackSync"));
   try {
     return await run({
       db: database.db,
       keys: sealingKeysFrom(env),
-      baseUrl,
+      baseUrl: publicUrlOf(env),
       clock: () => new Date(),
       runId,
       log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "slack", msg, ...fields })),
@@ -349,15 +336,13 @@ export async function withSlackSyncDeps<T>(runId: string, run: (deps: SlackSyncD
 }
 
 /** The base snapshot jobs start from: the shipped script's hash in the group job sandboxes run in. */
-const baseTargetOf = (sandboxes: SandboxClient, env: Env) => async () => ({ provisionHash: baseProvision().hash, groupId: await resolveSandboxGroupId(sandboxes, env.RENDER_SANDBOX_GROUP_ID) });
+const baseTargetOf = (env: Env) => async () => ({ provisionHash: baseProvision().hash, groupId: incusConfig(env).groupId });
 
 export async function withSyncRepoDeps<T>(run: (deps: SyncRepoDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY", "FACTORY_ENCRYPTION_KEY");
-  const apiKey = env.RENDER_API_KEY as string;
-  const sandboxes = new SandboxClient(renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID)));
+  required(env, "DATABASE_URL", "FACTORY_ENCRYPTION_KEY");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 1, schemaWaitMs("syncRepo"));
   try {
-    return await run({ db: database.db, prReader: () => readerOf(database.db, env), clock: () => new Date(), tasks: renderTasks(apiKey, await workflowSlug(apiKey, env)), baseTarget: baseTargetOf(sandboxes, env) });
+    return await run({ db: database.db, prReader: () => readerOf(database.db, env), clock: () => new Date(), tasks: pgTasks(database.db), baseTarget: baseTargetOf(env) });
   } finally {
     await database.end();
   }
@@ -381,17 +366,15 @@ export async function withGitHubApp<T>(run: (credentials: AppCredentials) => Pro
 }
 
 export async function withReconcileDeps<T>(run: (deps: ReconcileDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY");
-  const apiKey = env.RENDER_API_KEY as string;
-  const sandboxes = new SandboxClient(renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID)));
+  required(env, "DATABASE_URL");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("reconcile"));
   try {
     return await run({
       db: database.db,
-      tasks: renderTasks(apiKey, await workflowSlug(apiKey, env)),
-      sandboxes,
-      baseTarget: baseTargetOf(sandboxes, env),
-      unparsedGroupId: env.RENDER_SANDBOX_GROUP_ID,
+      tasks: pgTasks(database.db),
+      sandboxes: sandboxClient(database, env),
+      baseTarget: baseTargetOf(env),
+      unparsedGroupId: env.FACTORY_SANDBOX_GROUP_ID,
       clock: () => new Date(),
       log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "reconcile", msg, ...fields })),
     });
@@ -412,14 +395,13 @@ export async function withRetentionDeps<T>(run: (deps: RetentionDeps) => Promise
 }
 
 export async function withIngestDeps<T>(run: (deps: IngestSourceDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY", "FACTORY_ENCRYPTION_KEY");
-  const apiKey = env.RENDER_API_KEY as string;
+  required(env, "DATABASE_URL", "FACTORY_ENCRYPTION_KEY");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("ingestSource"));
   try {
     const links = sourceLinks(database.db, { github: () => readerOf(database.db, env), linear: () => linearConnection(database.db, sealingKeysFrom(env), { endpoint: linearEndpoint(env) }) });
     return await run({
       db: database.db,
-      tasks: async () => renderTasks(apiKey, await workflowSlug(apiKey, env)),
+      tasks: async () => pgTasks(database.db),
       settings: await loadSettings(database.db),
       links,
       log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "sources", msg, ...fields })),
@@ -430,11 +412,10 @@ export async function withIngestDeps<T>(run: (deps: IngestSourceDeps) => Promise
 }
 
 export async function withSpikeLensDeps<T>(run: (deps: SpikeLensDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY");
-  const apiKey = env.RENDER_API_KEY as string;
-  const api = renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID));
+  required(env, "DATABASE_URL");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 1, BRIEF_SCHEMA_WAIT_MS);
   try {
+    const api = incusSandboxes(env, sandboxTurns(database));
     return await run({ db: database.db, api, sandboxes: new SandboxClient(api), clock: () => new Date() });
   } finally {
     await database.end();
@@ -444,16 +425,14 @@ export async function withSpikeLensDeps<T>(run: (deps: SpikeLensDeps) => Promise
 const LOGIN_POLL_MS = 500;
 
 export async function withLoginDeps<T>(run: (deps: LoginDeps) => Promise<T>, env: Env = process.env): Promise<T> {
-  required(env, "DATABASE_URL", "RENDER_API_KEY", "FACTORY_ENCRYPTION_KEY");
-  const apiKey = env.RENDER_API_KEY as string;
-  const sandboxes = new SandboxClient(renderSandboxApi(apiKey, await resolveWorkspaceId(apiKey, env.RENDER_WORKSPACE_ID)));
-  const database = await openCurrentDatabase(env.DATABASE_URL as string, 1, schemaWaitMs("connectLogin"));
+  required(env, "DATABASE_URL", "FACTORY_ENCRYPTION_KEY");
+  const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("connectLogin"));
   try {
     return await run({
       db: database.db,
       keys: sealingKeysFrom(env),
-      sandboxes,
-      groupId: await resolveSandboxGroupId(sandboxes, env.RENDER_SANDBOX_GROUP_ID),
+      sandboxes: sandboxClient(database, env),
+      groupId: incusConfig(env).groupId,
       provisionHash: baseProvision().hash,
       clock: () => new Date(),
       pollMs: LOGIN_POLL_MS,

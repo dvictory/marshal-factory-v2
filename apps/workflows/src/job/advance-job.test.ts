@@ -487,7 +487,7 @@ describeDb("advanceJob against Postgres", () => {
     expect((await pg.db.select({ stage: schema.jobs.stage }).from(schema.jobs).where(eq(schema.jobs.id, c.job)))[0]?.stage).toBe("failed");
   });
 
-  test("a cancel Render refuses does not hold back the stop file", async () => {
+  test("a cancel the queue refuses does not hold back the stop file", async () => {
     const c = await claim();
     const { deps: d, tasks, delivered } = deps(fakeRender(() => "running"));
     await dispatchTurn(pg.db, tasks, c.turn);

@@ -106,7 +106,7 @@ describeDb("the Repositories page's actions", () => {
   });
 
   test("Add still registers the repo when the recipe read does not start", async () => {
-    startRefusal = new Error("Render 503");
+    startRefusal = new Error("the queue is down");
     expect(await redirectOf(addRepository(form({ repo: "acme/web" })))).toBe("/repos?result=added&repo=acme%2Fweb");
     expect(await registered()).toEqual([["acme/web", true]]);
   });
@@ -119,7 +119,7 @@ describeDb("the Repositories page's actions", () => {
     expect(await redirectOf(refreshRecipe(form({ repo: "acme/web", requestId: "0e0d5b8a-3c2f-4e1d-8a7b-6c5d4e3f2a1b" })))).toMatch(/^\/repos\?result=recipe_reading&repo=acme%2Fweb&after=\d+&since=\d+$/);
     expect(starts.map((s) => s.key)).toEqual(["syncRepo:acme/web:request:0e0d5b8a-3c2f-4e1d-8a7b-6c5d4e3f2a1b"]);
     expect(await redirectOf(refreshRecipe(form({ repo: "acme/web", requestId: "not-a-uuid" })))).toBe("/repos");
-    startRefusal = new Error("Render 503");
+    startRefusal = new Error("the queue is down");
     expect(await redirectOf(refreshRecipe(form({ repo: "acme/web" })))).toBe("/repos?result=recipe_not_started&repo=acme%2Fweb");
   });
 
@@ -138,7 +138,7 @@ describeDb("the Repositories page's actions", () => {
     await recordRecipeRead(database!.db, web, "f".repeat(40), { kind: "ok", recipe: { setup: ["true"], checks: {} } }, new Date(), "a".repeat(64));
     expect(await redirectOf(rebuildWarmSnapshot(form({ repo: "acme/web", requestId: REQUEST })))).toBe("/repos?result=warm_rebuilding&repo=acme%2Fweb");
     expect(starts).toEqual([{ task: "buildWarmSnapshot", args: [{ repo: "acme/web", rebuild: true }], key: `buildWarmSnapshot:rebuild:${REQUEST}` }]);
-    startRefusal = new Error("Render 503");
+    startRefusal = new Error("the queue is down");
     expect(await redirectOf(rebuildWarmSnapshot(form({ repo: "acme/web" })))).toBe("/repos?result=warm_not_started&repo=acme%2Fweb");
     startRefusal = null;
     signedIn = null;

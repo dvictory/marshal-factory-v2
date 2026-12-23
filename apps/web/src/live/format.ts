@@ -97,7 +97,7 @@ export function unpricedText(model: ModelSpend): string | null {
 export function computeText(seconds: number, usdPerHour: number): SpendText {
   return {
     text: `${computePrice(seconds, usdPerHour)} compute`,
-    title: `Estimate: the sandbox was awake about ${formatDuration(seconds * 1000)}, at up to ${formatRate(usdPerHour)}. Render records no suspend, so each piece of work counts until 15 minutes after it ends.`,
+    title: `Estimate: the sandbox was awake about ${formatDuration(seconds * 1000)}, at up to ${formatRate(usdPerHour)}. The factory records no suspend, so each piece of work counts until 15 minutes after it ends.`,
   };
 }
 

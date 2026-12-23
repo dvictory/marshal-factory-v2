@@ -232,7 +232,7 @@ export interface RunMemory {
   triedRetries: ReadonlySet<string>;
   checkedPrDispatch: ReadonlySet<TurnId>;
   runs: ReadonlyMap<string, RunStatus>;
-  /** Runs this advanceJob run asked Render to cancel, so a refused cancel is not asked again. */
+  /** Runs this advanceJob run asked the queue to cancel, so a refused cancel is not asked again. */
   cancelledRuns: ReadonlySet<string>;
   /** Stopped turns this run followed to their end, so a follow that could not end one falls to turn health. */
   followedTurns: ReadonlySet<TurnId>;
@@ -1123,7 +1123,7 @@ export function decideCommand(p: JobProgress, reads: RunMemory, now: Date): JobS
 /**
  * The pinned recipe's checks run once per head of the attempt, in a sandbox of their own (the runChecks task). A run that
  * is over without checks.finished is recorded as lost under the same key a result would take, so the head is not started
- * again: Render hands back the same run for a repeated key.
+ * again: the queue hands back the same run for a repeated key.
  */
 export function decideChecks(p: JobProgress, reads: RunMemory, now: Date): JobStep | null {
   const head = p.pr?.head;

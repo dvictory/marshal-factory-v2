@@ -154,7 +154,7 @@ export const DRAIN_BUDGET_MS = 60_000;
 /**
  * One bounded pass for db:migrate: it refolds the streams that were stale when it started, and stops at the budget.
  * An older build that keeps appending during the deploy makes new streams stale, and reconcile heals those, so a
- * pre-deploy step always finishes.
+ * migration step always finishes.
  */
 export async function drainBoardFacts(db: Db, budgetMs = DRAIN_BUDGET_MS, clock: () => number = Date.now): Promise<{ repaired: number; busy: number; left: number }> {
   const stopAt = clock() + budgetMs;

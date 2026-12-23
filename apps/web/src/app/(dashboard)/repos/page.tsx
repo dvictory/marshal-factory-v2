@@ -473,7 +473,7 @@ function WarmState({ repo, hasRecipe, invalid, overview }: { repo: RepoFullName;
   return (
     <section aria-label={`Warm snapshot of ${repo}`} data-warm-snapshot={state} className="flex flex-col gap-1.5">
       <div className="flex min-h-6 items-center justify-between gap-2">
-        <h3 className="font-medium text-sm">Warm Render snapshot</h3>
+        <h3 className="font-medium text-sm">Warm snapshot</h3>
         {hasRecipe ? (
           <form action={rebuildWarmSnapshot}>
             <input type="hidden" name="repo" value={repo} />

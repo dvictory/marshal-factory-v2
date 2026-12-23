@@ -171,7 +171,7 @@ export function CommandBoxView({ job, view, offer, state, pending, action, onSub
             <TerminalIcon aria-hidden className="size-3.5" />
             Command
           </span>
-          <span className="text-xs font-normal text-muted-foreground">Runs in the attempt&rsquo;s Render sandbox, in its checkout, not as root, for up to {WALL_S} s.</span>
+          <span className="text-xs font-normal text-muted-foreground">Runs in the attempt&rsquo;s sandbox, in its checkout, not as root, for up to {WALL_S} s.</span>
         </label>
         <div className="flex items-end gap-2">
           <Textarea

@@ -121,7 +121,7 @@ export async function getWarmSnapshotBuild(db: Queryable, id: WarmSnapshotBuildI
   return row ? toBuild(row) : null;
 }
 
-/** A build's identity: the repo, what the snapshot holds, and the group Render restores it in. */
+/** A build's identity: the repo, what the snapshot holds, and the group the sandbox host restores it in. */
 export interface WarmBuildScope {
   repo: RepoFullName;
   warmKey: WarmKey;
@@ -326,7 +326,7 @@ export async function retireWarmSnapshot(db: Queryable, id: WarmSnapshotBuildId)
   return rows.length === 1;
 }
 
-/** A retired snapshot Render still has to delete. */
+/** A retired snapshot the sandbox host still has to delete. */
 export interface UndeletedWarmSnapshot {
   id: WarmSnapshotBuildId;
   snapshotId: SnapshotId;
@@ -347,7 +347,7 @@ export async function retireOtherWarmSnapshots(db: Queryable, kept: ReadyWarmSna
   return asUndeleted(rows);
 }
 
-/** Oldest first, so a delete Render keeps refusing does not hold back the rest for long. */
+/** Oldest first, so a delete the sandbox host keeps refusing does not hold back the rest for long. */
 export async function undeletedWarmSnapshots(db: Queryable, limit: number): Promise<UndeletedWarmSnapshot[]> {
   const rows = await db
     .select(undeleted)

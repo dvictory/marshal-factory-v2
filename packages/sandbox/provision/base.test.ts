@@ -113,3 +113,13 @@ test("pstack comes from GitHub by its pinned commit, the one host the builder al
   expect(script).toContain('git -C "$staging" fetch -q --depth 1 "$PSTACK_REPO" "$PSTACK_SHA"');
 });
 
+
+test("an image that already ran this very script is not provisioned again, and any edit provisions it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "base-installed-"));
+  const probe = (marker: string) => spawnSync("bash", ["-c", 'source "$1"; INSTALLED=$2; already_installed', "base-test", SCRIPT, marker], { encoding: "utf8" }).status;
+  writeFileSync(join(dir, "same"), `${sha256(readFileSync(SCRIPT))}\n`);
+  writeFileSync(join(dir, "older"), `${"0".repeat(64)}\n`);
+  expect(probe(join(dir, "same"))).toBe(0);
+  expect(probe(join(dir, "older"))).not.toBe(0);
+  expect(probe(join(dir, "absent"))).not.toBe(0);
+});

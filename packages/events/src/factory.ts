@@ -589,7 +589,7 @@ export const identityLinked = defineEvent(
 );
 
 /**
- * The owner confirms on /setup/encryption-key that they saved FACTORY_ENCRYPTION_KEY outside Render, on `account:<user id>`.
+ * The owner confirms on /setup/encryption-key that they saved FACTORY_ENCRYPTION_KEY off the host, on `account:<user id>`.
  * It names no part of the key. Once per factory: key `key_backup.confirmed`.
  */
 export const keyBackupConfirmed = defineEvent("account", "key_backup.confirmed", 1, z.strictObject({ by: ActorId, request_id: z.uuid() }));

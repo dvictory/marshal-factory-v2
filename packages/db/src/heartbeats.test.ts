@@ -32,7 +32,7 @@ describeDb("heartbeats and delivery summaries on Postgres", () => {
     await recordHeartbeat(pg.db, { name: "sweep", detail: reading(2) }, t("12:00:00"));
     await recordHeartbeat(pg.db, { name: "sweep", detail: reading(4) }, t("12:10:00"));
     await recordHeartbeat(pg.db, { name: "sweep", detail: reading(2) }, t("12:00:00"));
-    const steps = [{ name: "kicks", state: "ran" }, { name: "sweep", state: "failed", failure: { kind: "Error", message: "Render 500", since: "2026-12-08T12:00:00.000Z", lastAt: "2026-12-08T12:10:00.000Z" } }, { name: "poll", state: "skipped" }] as const satisfies TickStep[];
+    const steps = [{ name: "kicks", state: "ran" }, { name: "sweep", state: "failed", failure: { kind: "Error", message: "Incus 500", since: "2026-12-08T12:00:00.000Z", lastAt: "2026-12-08T12:10:00.000Z" } }, { name: "poll", state: "skipped" }] as const satisfies TickStep[];
     await recordHeartbeat(pg.db, { name: "reconcile", detail: [...steps] }, t("12:11:00"));
 
     expect(await readHeartbeats(pg.db), "a tick keeps its step order").toEqual({

@@ -13,7 +13,8 @@ export const webhookUrl = (publicUrl: string) => new URL(WEBHOOK_PATH, publicUrl
 export const noHookStep = (slug: string, publicUrl: string) =>
   `The App has no webhook yet. In the App's settings (https://github.com/settings/apps/${encodeURIComponent(slug)}) set the Webhook URL to ${webhookUrl(publicUrl)}, tick Active, save, then press Reset webhook on the GitHub App setup page.`;
 
-export function appManifest(baseUrl: string, suffix: string) {
+/** Without a webhook the App subscribes to nothing, so GitHub accepts an address it cannot reach. The factory then polls. */
+export function appManifest(baseUrl: string, suffix: string, { webhook }: { webhook: boolean }) {
   const origin = new URL(baseUrl).origin;
   return {
     name: `Marshal Factory ${suffix}`,
@@ -23,8 +24,7 @@ export function appManifest(baseUrl: string, suffix: string) {
     setup_on_update: true,
     public: false,
     default_permissions: REQUIRED_APP_CONFIG.permissions,
-    default_events: REQUIRED_APP_CONFIG.events,
-    hook_attributes: { url: `${origin}${WEBHOOK_PATH}`, active: true },
+    ...(webhook ? { default_events: REQUIRED_APP_CONFIG.events, hook_attributes: { url: `${origin}${WEBHOOK_PATH}`, active: true } } : {}),
   } as const;
 }
 

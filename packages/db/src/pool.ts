@@ -23,7 +23,7 @@ export interface PoolOptions {
 
 /**
  * JIT is off on every connection: the planner's cost estimates for the board's lateral joins pass `jit_above_cost`, and
- * compiling them took longer than running them. A startup option, because Render Postgres has no parameter settings.
+ * compiling them took longer than running them. A startup option, so the server's own configuration stays as it is.
  */
 export function createDatabase(connectionString: string, max = 5, { statementTimeoutMs }: PoolOptions = {}): Database {
   const pool = new pg.Pool({

@@ -45,7 +45,7 @@ async function sigkillThrowsCrashed<T>(body: () => Promise<T>): Promise<T> {
   }
 }
 
-function fakeRender() {
+function fakeQueue() {
   const runs = new Map<string, string>();
   const starts: { task: TaskName; key: string; runId: string }[] = [];
   const dead = new Set<string>();
@@ -64,12 +64,12 @@ function fakeRender() {
   return { tasks, starts, dead, stops, stop, runOf: (key: string) => runs.get(key) };
 }
 
-type Render = ReturnType<typeof fakeRender>;
+type Queue = ReturnType<typeof fakeQueue>;
 
 interface World {
   c: Started<Claimed>;
   github: FakeGitHub;
-  render: Render;
+  queue: Queue;
   deps: JobDeps;
 }
 
@@ -96,11 +96,11 @@ describeDb("the Phase 3 crash suite", () => {
     { kind: "pr_dispatched", requestSeq: null, runId: "trn-pr-1", generation: 1 },
   ];
 
-  const jobDeps = (github: FakeGitHub, render: Render): JobDeps => ({
+  const jobDeps = (github: FakeGitHub, queue: Queue): JobDeps => ({
     db: pg.db,
     runId: "trn-advance-1",
-    tasks: render.tasks,
-    stopCommand: render.stop,
+    tasks: queue.tasks,
+    stopCommand: queue.stop,
     maxRunning: NO_LIMIT,
     keptSandboxMs: JOB_LIMITS.keptSandboxMs,
     llmSettleMs: 0,
@@ -126,10 +126,10 @@ describeDb("the Phase 3 crash suite", () => {
     github.pulls.push({ repo, number: 1, head: "factory/pr-1", base: "main", title: "Create hello.txt", body: "", state: "open", merged: null, draft: false, mergeable: true, author: github.bot.name });
     github.checkRuns.set(HEAD, [{ id: 3, name: "test", status: "completed", conclusion: "success", app: "github-actions" }]);
     github.rules = { required: ["test"] };
-    const render = fakeRender();
-    const deps = jobDeps(github, render);
+    const queue = fakeQueue();
+    const deps = jobDeps(github, queue);
     await advanceJob(deps, { job: c.job });
-    return { c, github, render, deps };
+    return { c, github, queue, deps };
   }
 
   async function stopped(): Promise<World> {
@@ -147,7 +147,7 @@ describeDb("the Phase 3 crash suite", () => {
   const markersOf = (body: string) => body.match(/<!-- factory:[^ ]+ -->/g) ?? [];
   const countBy = (items: readonly string[]) => [...items.reduce((counts, item) => counts.set(item, (counts.get(item) ?? 0) + 1), new Map<string, number>())];
 
-  async function expectNoDuplicates({ c, github, render }: World) {
+  async function expectNoDuplicates({ c, github, queue }: World) {
     const { attempt } = await jobRow(c.job);
     for (let n = 1; n <= attempt; n++) expect(await facts(c.job, AttemptNumber.parse(n), "attempt.started"), `attempt ${n} started exactly once`).toHaveLength(1);
     for (const [head, count] of countBy(github.pulls.filter((p) => p.repo === repo).map((p) => p.head))) expect(count, `one PR on ${head}`).toBe(1);
@@ -160,7 +160,7 @@ describeDb("the Phase 3 crash suite", () => {
       for (const requested of await facts(c.job, at, "command.requested")) {
         const id = CommandId.parse((requested.payload as { id: string }).id);
         const of = async (type: string) => (await facts(c.job, at, type)).filter((e) => (e.payload as { id: string }).id === id);
-        expect(render.starts.filter((s) => s.task === "runCommand" && s.key.includes(id)), `command ${id} started its run exactly once`).toHaveLength(1);
+        expect(queue.starts.filter((s) => s.task === "runCommand" && s.key.includes(id)), `command ${id} started its run exactly once`).toHaveLength(1);
         expect((await of("command.started")).length, "at most one command.started").toBeLessThanOrEqual(1);
         expect((await of("command.ended")).length, "at most one command.ended").toBeLessThanOrEqual(1);
         const seqs = (await readStream(pg.db, commandStream(c.job, at, id))).map((e) => (e.payload as { seq: number }).seq);
@@ -174,7 +174,7 @@ describeDb("the Phase 3 crash suite", () => {
     expect(await recordIntent(pg.db, OWNER, world.c.job, { kind: "run_command", text: "for i in 1 2 3 4 5; do echo line $i; sleep 1; done", requestId })).toMatchObject({ ok: true });
     const id = commandIdOf(world.c.job, world.c.attempt, requestId);
     expect(await advanceJob(world.deps, { job: world.c.job }), "the reactor dispatches the command").toMatchObject({ waiting: "command" });
-    return { id, input: RunCommandInput.parse({ job: world.c.job, attempt: world.c.attempt, id }), runId: world.render.runOf(`runCommand:${id}:1`)! };
+    return { id, input: RunCommandInput.parse({ job: world.c.job, attempt: world.c.attempt, id }), runId: world.queue.runOf(`runCommand:${id}:1`)! };
   }
 
   function printing(holdBeforeThirdLine?: Promise<void>) {
@@ -191,7 +191,7 @@ describeDb("the Phase 3 crash suite", () => {
     return { exec, execs };
   }
 
-  const commandDeps = (world: World, exec: CommandExec, crash: CommandCrashHook = noCommandCrash): CommandDeps => ({ db: pg.db, tasks: world.render.tasks, exec, stop: world.render.stop, crash, clock: () => new Date(), log: () => {} });
+  const commandDeps = (world: World, exec: CommandExec, crash: CommandCrashHook = noCommandCrash): CommandDeps => ({ db: pg.db, tasks: world.queue.tasks, exec, stop: world.queue.stop, crash, clock: () => new Date(), log: () => {} });
 
   const ended = async (world: World) => (await facts(world.c.job, world.c.attempt, "command.ended")).map((e) => e.payload);
   const chunks = async (world: World, id: CommandId) => (await readStream(pg.db, commandStream(world.c.job, world.c.attempt, id))).map((e) => (e.payload as { text: string }).text);
@@ -204,11 +204,11 @@ describeDb("the Phase 3 crash suite", () => {
     expect(execs, "the exec ran only if the kill came after it").toHaveLength(kill === "before-exec" ? 0 : 1);
     expect(await ended(world), "the dead run wrote no end").toEqual([]);
 
-    world.render.dead.add(runId);
+    world.queue.dead.add(runId);
     await advanceJob(world.deps, { job: world.c.job });
     await advanceJob(world.deps, { job: world.c.job });
     expect(await ended(world), "the reactor ends it lost once").toEqual([{ id, outcome: "lost", exit_code: null, bytes: 0, truncated: false }]);
-    expect(new Set(world.render.stops), "the command, and only it, was stopped in its sandbox before lost released the box").toEqual(new Set([id]));
+    expect(new Set(world.queue.stops), "the command, and only it, was stopped in its sandbox before lost released the box").toEqual(new Set([id]));
     expect(await chunks(world, id), "the stored chunks stay").toEqual(LINES.slice(0, stored));
     return world;
   }
@@ -219,8 +219,8 @@ describeDb("the Phase 3 crash suite", () => {
       github.seedRepo(repo, { "README.md": "hi\n" });
       github.seedIssue(repo, 4242);
       const c: Started<Claimed> = await claimJob(pg.db, { source: "github", externalId: `${repo}#4242`, task: "Fix the login bug", repo, claimedBy: "owner" }, NO_LIMIT).then(started);
-      const render = fakeRender();
-      const deps = jobDeps(github, render);
+      const queue = fakeQueue();
+      const deps = jobDeps(github, queue);
       await expect(sigkillThrowsCrashed(() => advanceJob({ ...deps, crash: jobCrashAt("after-source-note") }, { job: c.job }))).rejects.toBeInstanceOf(Crashed);
       const onIssue = () => github.comments.filter((cm) => cm.number === 4242);
       expect(onIssue(), "the claim note reached the issue before the kill").toHaveLength(1);
@@ -228,7 +228,7 @@ describeDb("the Phase 3 crash suite", () => {
       await advanceJob(later(deps), { job: c.job });
       expect(onIssue(), "the replay edits the note it already wrote").toHaveLength(1);
       expect(await facts(c.job, "job", "effect.finished"), "the note is recorded once").toHaveLength(1);
-      return { c, github, render, deps };
+      return { c, github, queue, deps };
     },
     "after-source-mark": async () => {
       const github = new FakeGitHub();
@@ -236,8 +236,8 @@ describeDb("the Phase 3 crash suite", () => {
       const issue = github.seedIssue(repo, 4343);
       const c: Started<Claimed> = await claimJob(pg.db, { source: "github", externalId: `${repo}#4343`, task: "Fix the login bug", repo, claimedBy: "owner" }, NO_LIMIT).then(started);
       for (const fact of [...attached.slice(0, 4), { kind: "turn_ended", outcome: "failed_agent", lastSeq: 0, costUsd: null } satisfies TurnFact]) expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), fact)).toBe("recorded");
-      const render = fakeRender();
-      const deps = jobDeps(github, render);
+      const queue = fakeQueue();
+      const deps = jobDeps(github, queue);
       const kill = jobCrashAt("after-source-mark");
       let marks = 0;
       const atFailureMark: JobCrashHook = (at) => (at === "after-source-mark" && ++marks === 2 ? kill(at) : undefined);
@@ -251,7 +251,7 @@ describeDb("the Phase 3 crash suite", () => {
       expect(labelWrites(), "the replay reads the issue and writes no label again").toHaveLength(2);
       expect(issue.labels).toEqual(["factory-failed"]);
       expect(await facts(c.job, "job", "effect.finished"), "both notes are recorded once").toHaveLength(2);
-      return { c, github, render, deps };
+      return { c, github, queue, deps };
     },
     "after-close-comment": async () => {
       const world = await stopped();
@@ -311,10 +311,10 @@ describeDb("the Phase 3 crash suite", () => {
       const { exec } = printing(new Promise<void>((resolve) => (release = resolve)));
       const old = runCommand(commandDeps(world, exec), input);
       while ((await chunks(world, id)).length < 2) await Bun.sleep(50);
-      world.render.dead.add(runId);
+      world.queue.dead.add(runId);
       await advanceJob(world.deps, { job: world.c.job });
       expect(await ended(world), "a deploy took the run: the reactor ends it lost").toEqual([{ id, outcome: "lost", exit_code: null, bytes: 0, truncated: false }]);
-      expect(new Set(world.render.stops), "the reactor stopped the command before it recorded lost").toEqual(new Set([id]));
+      expect(new Set(world.queue.stops), "the reactor stopped the command before it recorded lost").toEqual(new Set([id]));
       release();
       await old;
       await advanceJob(world.deps, { job: world.c.job });
@@ -397,7 +397,7 @@ describeDb("the Phase 3 crash suite", () => {
   };
 
   async function kicked(world: World, from: number) {
-    const keys = new Set(world.render.starts.slice(from).filter((s) => s.task === "advanceJob").map((s) => s.key));
+    const keys = new Set(world.queue.starts.slice(from).filter((s) => s.task === "advanceJob").map((s) => s.key));
     for (const _ of keys) await advanceJob(world.deps, { job: world.c.job });
     return keys;
   }
@@ -414,7 +414,7 @@ describeDb("the Phase 3 crash suite", () => {
           : Reflect.get(target, property, receiver),
     });
 
-  const tasksOf = (world: World) => async () => world.render.tasks;
+  const tasksOf = (world: World) => async () => world.queue.tasks;
   const streamsOf = async (job: JobId) => [...(await readStream(pg.db, jobStream(job))), ...(await readStream(pg.db, attemptStream(job, AttemptNumber.parse((await jobRow(job)).attempt))))].length;
 
   describe("each crash point, rerun to convergence", () => {
@@ -433,13 +433,13 @@ describeDb("the Phase 3 crash suite", () => {
     test.each(Object.entries(WEB))("%s: after the commit and before the reply, the browser presses again", async (_, web) => {
       const world = await web.prepare();
       const intent = await web.intent(world);
-      const from = world.render.starts.length;
+      const from = world.queue.starts.length;
       expect(await submitIntent(pg.db, tasksOf(world), web.me, world.c.job, intent), "the first press commits; its reply is lost").toMatchObject({ ok: true, kicked: true });
       const again = (web.again ?? ((i) => i))(intent);
       expect(await submitIntent(pg.db, tasksOf(world), web.me, world.c.job, again), "the second press answers ok").toMatchObject({ ok: true, kicked: true });
       const keys = await kicked(world, from);
       const requestIds = new Set([intent, again].map((i) => (i as { requestId: string }).requestId));
-      expect([...keys], "one kick per press id, so Render starts one run for a repeated press").toEqual([...requestIds].map((id) => kickKey(world.c.job, { cause: "intent", id })));
+      expect([...keys], "one kick per press id, so the queue starts one run for a repeated press").toEqual([...requestIds].map((id) => kickKey(world.c.job, { cause: "intent", id })));
       await advanceJob(world.deps, { job: world.c.job });
       await web.settled(world, intent);
       await expectNoDuplicates(world);
@@ -449,10 +449,10 @@ describeDb("the Phase 3 crash suite", () => {
       const world = await web.prepare();
       const intent = await web.intent(world);
       const before = await streamsOf(world.c.job);
-      const from = world.render.starts.length;
+      const from = world.queue.starts.length;
       await expect(submitIntent(dyingBeforeCommit(pg.db), tasksOf(world), web.me, world.c.job, intent)).rejects.toBeInstanceOf(Crashed);
       expect(await streamsOf(world.c.job), "the rolled-back press wrote nothing").toBe(before);
-      expect(world.render.starts.length, "and kicked nothing").toBe(from);
+      expect(world.queue.starts.length, "and kicked nothing").toBe(from);
       expect(await submitIntent(pg.db, tasksOf(world), web.me, world.c.job, intent)).toMatchObject({ ok: true, kicked: true });
       await kicked(world, from);
       await advanceJob(world.deps, { job: world.c.job });

@@ -250,7 +250,7 @@ describeDb("buildBaseSnapshot", () => {
     expect(await buildBaseSnapshot(deps)).toEqual({ outcome: "existing", snapshot: first.snapshot });
   });
 
-  test("a ready row whose snapshot Render no longer has is retired as gone and replaced in the same call", async () => {
+  test("a ready row whose snapshot the sandbox host no longer has is retired as gone and replaced in the same call", async () => {
     const { api, deps } = setup();
     const first = await buildBaseSnapshot(deps);
     api.deleteSnapshot(first.snapshot.snapshotId);
@@ -263,7 +263,7 @@ describeDb("buildBaseSnapshot", () => {
     expect((await deps.store.findReady(deps.provision.hash, deps.groupId))?.id).toBe(second.snapshot.id);
   });
 
-  test("a ready row whose snapshot Render reports failed is retired as gone and replaced", async () => {
+  test("a ready row whose snapshot the sandbox host reports failed is retired as gone and replaced", async () => {
     const { api, deps } = setup();
     const first = await buildBaseSnapshot(deps);
     const captured = api.snapshotList.find((snapshot) => snapshot.id === first.snapshot.snapshotId);

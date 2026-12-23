@@ -16,7 +16,7 @@ const newestShipped = journal.entries[journal.entries.length - 1];
 
 export class SchemaBehind extends Error {
   constructor(tag: string) {
-    super(`the database has not applied migration ${tag} yet; web's pre-deploy command runs db:migrate`);
+    super(`the database has not applied migration ${tag} yet; the web unit runs db:migrate before it starts`);
     this.name = "SchemaBehind";
   }
 }
@@ -35,8 +35,8 @@ export async function schemaCurrent(pool: pg.Pool): Promise<boolean> {
 }
 
 /**
- * Waits up to `waitMs` for the schema this build expects, then throws SchemaBehind so the task fails and Render retries it.
- * It never migrates: only web's pre-deploy command does, once per deploy.
+ * Waits up to `waitMs` for the schema this build expects, then throws SchemaBehind so the task fails and the queue retries it.
+ * It never migrates: only the web unit does, before it starts.
  */
 export async function awaitSchema(pool: pg.Pool, { waitMs = 30_000, everyMs = 2_000 }: { waitMs?: number; everyMs?: number } = {}): Promise<void> {
   const deadline = Date.now() + waitMs;

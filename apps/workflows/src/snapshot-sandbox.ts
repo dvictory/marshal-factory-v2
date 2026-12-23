@@ -16,7 +16,7 @@ export type WarmFor = { repo: RepoFullName; recipeHash: RecipeHash } | null;
 
 const BASE_SNAPSHOTS_TRIED = 3;
 
-/** A ready row a sandbox can start from, and how to retire it once Render no longer has its snapshot. */
+/** A ready row a sandbox can start from, and how to retire it once the sandbox host no longer has its snapshot. */
 interface Candidate {
   kind: "warm" | "base";
   id: string;
@@ -45,7 +45,7 @@ async function readyBase({ db, provisionHash, groupId }: SnapshotSandboxDeps): P
 }
 
 /**
- * Tries the warm snapshot once, then the base up to three times. A snapshot Render no longer has retires its row, so a gone
+ * Tries the warm snapshot once, then the base up to three times. A snapshot the sandbox host no longer has retires its row, so a gone
  * warm snapshot falls through to the base without spending the base's tries.
  */
 export async function createFromReadySnapshot(deps: SnapshotSandboxDeps, spec: Omit<CreateSandbox, "groupId" | "source">, warm: WarmFor = null): Promise<FromSnapshot> {
@@ -70,9 +70,9 @@ async function createFrom(deps: SnapshotSandboxDeps, candidate: Candidate, spec:
     if (classify(error).kind === "transient") throw error;
     const found = await deps.sandboxes.getSnapshot(deps.groupId, candidate.snapshotId);
     if (found?.status === "available") throw error;
-    if (found?.status === "creating") throw new Error(`ready ${candidate.kind} snapshot ${candidate.id} points at ${candidate.snapshotId}, which Render reports still creating: ${String(error)}`);
+    if (found?.status === "creating") throw new Error(`ready ${candidate.kind} snapshot ${candidate.id} points at ${candidate.snapshotId}, which is still creating: ${String(error)}`);
     const retired = await candidate.retire();
-    deps.log(`the ready ${candidate.kind} snapshot is unusable on Render`, { buildId: candidate.id, snapshotId: candidate.snapshotId, renderStatus: found?.status ?? "not found", retired, error: String(error) });
+    deps.log(`the ready ${candidate.kind} snapshot is unusable`, { buildId: candidate.id, snapshotId: candidate.snapshotId, snapshotStatus: found?.status ?? "not found", retired, error: String(error) });
     return { kind: "snapshot_gone" };
   }
 }

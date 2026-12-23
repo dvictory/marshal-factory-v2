@@ -4,7 +4,7 @@ import { type Db, readGate, recordHeartbeat } from "@factory/db";
 export type TickResult = { at: string; started: { runId: string } | null; reasons: GateReason[] };
 
 /**
- * Starts reconcile only when something is due, since every run is billed. The tick's UTC minute names the run, so a
+ * Starts reconcile only when something is due, so an idle factory leaves its queue empty. The tick's UTC minute names the run, so a
  * second start in the same minute returns the first run.
  */
 export async function tick(tasks: TaskStarter, db: Db, now: Date): Promise<TickResult> {

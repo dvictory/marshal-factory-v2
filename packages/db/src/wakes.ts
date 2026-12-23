@@ -45,7 +45,7 @@ export async function scheduleWake(db: Queryable, p: Pick<JobProgress, "job" | "
 
 /**
  * The due wakes reconcile kicks this tick, marked kicked. A wake sorts by the later of its due time and its last kick, so a
- * job that stays due run after run (its runs fail, or Render keeps returning one run for its key) goes behind every wake
+ * job that stays due run after run (its runs fail, or the queue keeps returning one run for its key) goes behind every wake
  * not kicked since, and never hides a healthy job from the tick's budget.
  */
 export async function dueWakes(db: Queryable, now: Date, limit: number): Promise<{ job: JobId; wakeAt: Date }[]> {
