@@ -31,21 +31,14 @@ bun apps/workflows/scripts/acceptance/cli.ts resume --state acceptance-state.jso
 
 On the host, load the settings first, as the `factory` user: `set -a; . /etc/marshal-factory/factory.env; . /etc/marshal-factory/incus.env; set +a`.
 
-The GitHub workflow `.github/workflows/acceptance.yml` runs the same command. Its live jobs run on a [self-hosted runner](https://docs.github.com/en/actions/hosting-your-own-runners) on the factory's host, with the label `marshal-factory` and the user `factory`. Add one only to a private repository: a runner on the host executes whatever a workflow says. Start the workflow from the Actions tab with **Run workflow**. Pick the scenarios, and clear **dry_run** for a live run. Two runs never overlap.
+No GitHub workflow runs the kit. A live run needs the factory's database key and Incus certificate, and those stay on the host.
 
-## Secrets and variables
+## Settings
 
-Add these in the factory repo under **Settings**, **Secrets and variables**, **Actions**.
-
-| Name | Kind | What it is | Scope |
-|---|---|---|---|
-| `ACCEPTANCE_GITHUB_TOKEN` | Secret | A fine-grained personal access token that reads the demo repo. The demo repo is private, so the kit cannot read it without one. | Repository access: only the demo repo. Permissions: Contents read, Pull requests read, Metadata read. Nothing writes. |
-| `ACCEPTANCE_ENABLED` | Variable | Set it to `true` to allow live runs. While it is unset, every live job is skipped. | |
-| `ACCEPTANCE_REPO` | Variable | The demo repo as `owner/name`. Optional. The default is `ski043/marshal-factory-demo`. | |
-| `ACCEPTANCE_NIGHTLY` | Variable | Set it to `true` to run the nightly schedule. Optional, and it also needs `ACCEPTANCE_ENABLED`. | |
-| `ACCEPTANCE_NIGHTLY_SCENARIOS` | Variable | The scenarios the nightly run starts, separated by spaces. Optional. The default is `harnesses`. | |
-
-A dry run from **Run workflow** needs none of these, and runs on GitHub's own runner.
+| Variable | What it is |
+|---|---|
+| `ACCEPTANCE_GITHUB_TOKEN` | A fine-grained personal access token that reads the demo repo: Contents, Pull requests and Metadata, all read. A public demo repo needs none. |
+| `ACCEPTANCE_REPO` | The demo repo as `owner/name`. The default is `ski043/marshal-factory-demo`. |
 
 The web cells restart the unit `factory-web.service`, or the one `FACTORY_WEB_UNIT` names. The user that runs the kit needs leave to do that. A polkit rule for the `factory` user is enough:
 
@@ -154,8 +147,6 @@ Run all cells, one after another:
 ACCEPTANCE_CRASH=1 bun apps/workflows/scripts/acceptance/cli.ts run 'crash-*' --i-understand-this-costs-money
 ```
 
-In GitHub, start **Acceptance** with **Run workflow**. Set **scenarios** to crash names or prefixes, check **crash**, and clear **dry_run**. The `crash` job sets `ACCEPTANCE_CRASH=1` and fails at once when a name does not start with `crash-`. The `live` job never runs crash cells, because it does not set `ACCEPTANCE_CRASH`, and it does not start when **crash** is checked. The nightly schedule never runs crash cells. A GitHub job stops after 350 minutes and the kit runs cells one at a time, so start about four cells per run and cover the matrix across several runs.
-
 **Try a self-kill locally.** The local factory from the verify skill registers `runTurn` with the same retry policy as the deployed worker, and its `runTurn` honors `crashAt`. Locally a turn ends at `waiting`, so stop after step 2, the check that the kill fired:
 
 ```sh
@@ -209,13 +200,12 @@ bun apps/workflows/scripts/acceptance/cli.ts run wait-resume --local --wait 3m -
 bun apps/workflows/scripts/acceptance/cli.ts resume --state wait.json --local --stop-after 5
 ```
 
-**Run it in CI.** A GitHub job runs for at most 6 hours, so the 24-hour wait spans two runs.
+**Run it on the host.** The 24-hour wait can span two runs, so nothing has to stay open:
 
-1. Start **Acceptance** with **Run workflow**. Set **scenarios** to `wait-resume` and clear **dry_run**. The run starts the job, sees the question, and parks. It saves `acceptance-state.json` as the artifact `acceptance-state` and succeeds with a notice that names its run id.
-2. After 24 hours, start **Acceptance** again with **resume_from** set to that run id. The run downloads the state, answers the question, and waits for the merge.
-3. If the second run starts too early, it succeeds with a notice and saves the state again. Start a third run later with **resume_from** set to the second run's id.
-
-The artifact is kept for 7 days, so resume within that time.
+```sh
+bun apps/workflows/scripts/acceptance/cli.ts run wait-resume --state wait.json --deadline 2h --i-understand-this-costs-money
+bun apps/workflows/scripts/acceptance/cli.ts resume --state wait.json --i-understand-this-costs-money   # after the time in the PARK line
+```
 
 - **Cost.** One small job. The sandbox suspends after 15 idle minutes, so the wait costs almost nothing. The answer starts one more turn in the same sandbox.
 - **Time.** 24 hours of waiting, plus about 30 to 60 minutes of work across both runs.
