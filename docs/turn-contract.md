@@ -31,7 +31,7 @@ Constraints the shape must honor:
   - Names are free text, at most 64 characters, not starting with `sbx-`, and not unique.
   - Buffered `exec` keeps only the last 256 KiB of stdout. Anything larger must go through `readFile`.
   - `execStream` retries 429 and 503 at call start only. An `ECONNRESET` mid-stream throws to the caller.
-- **The base snapshot** (`base.sh`) has Node ≥ 22, Bun 1.4.5, git, `claude-agent-acp` 0.110.1, `@agentclientprotocol/sdk` 2.9.1 under `/opt/factory/node_modules`, an unprivileged user **`runner`**, `/workspace` owned by `runner`, and `/opt/factory` owned by root and not writable by `runner`. The driver is not in it. The current snapshot is the newest `ready` `base_snapshots` row for `baseProvision().hash`. Sandbox `timeoutSeconds` defaults to 24 h, and `idleTimeoutSeconds` defaults to 900.
+- **The base snapshot** (`base.sh`) has Node ≥ 22, Bun 1.5.0, git, `claude-agent-acp` 0.110.1, `@agentclientprotocol/sdk` 2.9.1 under `/opt/factory/node_modules`, an unprivileged user **`runner`**, `/workspace` owned by `runner`, and `/opt/factory` owned by root and not writable by `runner`. The driver is not in it. The current snapshot is the newest `ready` `base_snapshots` row for `baseProvision().hash`. Sandbox `timeoutSeconds` defaults to 24 h, and `idleTimeoutSeconds` defaults to 900.
 - **The event store already fences and dedupes.** `append()` takes `expectedVersion` and `idempotencyKey`. When the key repeats, it returns the first row silently, even if the version no longer matches. It does not say whether it inserted the row.
 - **`jobs.stage` moves only through `decideStage()`.** Its dedupe is by the last applied move id plus a `stale` check against `jobs.stage_at`, which the database clock sets.
 - **ACP facts** (S3):

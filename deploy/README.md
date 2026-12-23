@@ -32,7 +32,7 @@ The dashboard also needs Node.js 24 as `/usr/bin/node` or `/usr/local/bin/node`.
 Bun goes to `/usr/local/bin`, where the units look for it. Use the version that `packageManager` in `package.json` names:
 
 ```sh
-curl -fsSL https://bun.sh/install | sudo env BUN_INSTALL=/usr/local bash -s bun-v1.4.5
+curl -fsSL https://bun.sh/install | sudo env BUN_INSTALL=/usr/local bash -s bun-v1.5.0
 ```
 
 ### 2. The code and its settings

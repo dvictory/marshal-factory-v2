@@ -12,7 +12,7 @@ import { BASE_SCRIPT_PATH, baseProvision, buildBaseSnapshot, BUILDER_EGRESS, pro
 import { BUILD_LEASE } from "./snapshot-build";
 import { ExecFailed, SandboxClient } from "./client";
 
-const VERSIONS = { node: "24.22.1", bun: "1.4.5", git: "2.39.5", claudeAgentAcp: "0.110.1", acpSdk: "2.9.1", codexAcp: "2.12.1", cursorAgent: "2026.11.22-e9042b2", grok: "1.0.92", chromeHeadlessShell: "159.0.8154.59", agentBrowser: "0.45.1", pstack: "0.9.188", runnerUid: 1000 };
+const VERSIONS = { node: "24.22.1", bun: "1.5.0", git: "2.39.5", claudeAgentAcp: "0.110.1", acpSdk: "2.9.1", codexAcp: "2.12.1", cursorAgent: "2026.11.22-e9042b2", grok: "1.0.92", chromeHeadlessShell: "159.0.8154.59", agentBrowser: "0.45.1", pstack: "0.9.188", runnerUid: 1000 };
 const SCRIPT = fileURLToPath(new URL("../provision/base.sh", import.meta.url));
 
 test("base.sh parses, and its sha256 is the provision hash", () => {
