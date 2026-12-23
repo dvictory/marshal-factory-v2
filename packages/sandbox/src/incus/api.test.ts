@@ -192,6 +192,14 @@ describe("exec", () => {
     expect(await failure(client.execOrThrow(id, "make test"))).toBeInstanceOf(ExecFailed);
   });
 
+  test("a VM's command runs under a shell that reports its end by a signal", async () => {
+    const { client } = setup({ FACTORY_INCUS_INSTANCE_TYPE: "virtual-machine" });
+    const { id } = await client.create(spec());
+    await client.exec(id, "make test");
+    const sent = JSON.parse(incus.requests.findLast((request) => request.path.endsWith("/exec"))!.body.toString());
+    expect(sent.command).toEqual(["bash", "-c", 'setpriv --pdeathsig KILL bash -c "$0"; exit "$?"', "make test"]);
+  });
+
   test("a character split over two frames arrives whole, and large output arrives complete", async () => {
     const euro = Buffer.from("€");
     const block = "x".repeat(200_000);

@@ -47,6 +47,9 @@ WORKSPACE_DIR=/workspace
 AGENT_TASKS=4096
 AGENT_FILE_BYTES=1073741824
 AGENT_OPEN_FILES=8192
+# Incus slows a container down from 90% of its memory limit, and without swap a process there stalls instead of dying.
+# earlyoom ends the largest one before that: SIGTERM below 15% free, SIGKILL below 11%.
+MEMORY_GUARD_ARGS="-r 0 -m 15,11 -s 100,100"
 # .codex holds an installation_id that every job would share.
 AGENT_HOME_STATE=(.codex .grok .cursor .config/cursor .cache/cursor-compile-cache .agent-browser)
 
@@ -145,7 +148,7 @@ install() {
 	fi
 	rm -f "$INSTALLED"
 	have node || fail "node is missing from the base image"
-	local -a packages=("${BROWSER_PACKAGES[@]}")
+	local -a packages=(earlyoom "${BROWSER_PACKAGES[@]}")
 	have git || packages+=(ca-certificates git)
 	have curl || packages+=(ca-certificates curl)
 	log "apt-get install ${packages[*]}"
@@ -158,6 +161,8 @@ install() {
 	apt-get install -y -qq --no-install-recommends "${packages[@]}" >&2
 	apt-get clean
 	rm -rf /var/lib/apt/lists/*
+	echo "EARLYOOM_ARGS=\"$MEMORY_GUARD_ARGS\"" >/etc/default/earlyoom
+	systemctl restart earlyoom
 
 	mkdir -p "$FACTORY_DIR"
 	write_manifest
@@ -284,6 +289,11 @@ verify_no_agent_state() {
 	done
 }
 
+verify_memory_guard() {
+	systemctl is-active --quiet earlyoom || fail "earlyoom is not running"
+	[[ "$(pgrep -a earlyoom)" == *" $MEMORY_GUARD_ARGS" ]] || fail "earlyoom does not run with $MEMORY_GUARD_ARGS"
+}
+
 verify() {
 	local missing="" tool
 	for tool in node npm git bun claude-agent-acp codex-acp codex agent grok chrome-headless-shell agent-browser runuser prlimit; do have "$tool" || missing="$missing $tool"; done
@@ -319,7 +329,7 @@ verify() {
 	[ "$grok_version" = "$GROK_VERSION" ] || fail "grok is $grok_version, want $GROK_VERSION"
 	agent_browser_version=$(as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent-browser --version | awk '{ print $NF }') || fail "$RUNNER cannot run agent-browser"
 	[ "$agent_browser_version" = "$AGENT_BROWSER_VERSION" ] || fail "agent-browser is $agent_browser_version, want $AGENT_BROWSER_VERSION"
-	as_runner env HOME="$probe_home" TMPDIR="$probe_home" AGENT_BROWSER_EXECUTABLE_PATH="$CHROME_HEADLESS_SHELL" AGENT_BROWSER_NO_VERSION_CHECK=1 \
+	as_runner env HOME="$probe_home" TMPDIR="$probe_home" AGENT_BROWSER_EXECUTABLE_PATH="$CHROME_HEADLESS_SHELL" AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_ARGS=--no-sandbox \
 		agent-browser open 'data:text/html,<h1>ok</h1>' >&2 || fail "$RUNNER cannot open a page with agent-browser"
 	as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent-browser close >&2 || fail "agent-browser did not close the browser"
 	pstack_version=$(verify_skills)
@@ -328,6 +338,7 @@ verify() {
 	as_runner node -e "require('$FACTORY_DIR/node_modules/@agentclientprotocol/sdk/package.json')" ||
 		fail "$RUNNER cannot read @agentclientprotocol/sdk"
 	verify_containment
+	verify_memory_guard
 	verify_limits
 	verify_no_agent_state
 

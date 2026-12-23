@@ -5,6 +5,8 @@
 #
 #   build-incus-image.sh [--vm] [--alias NAME]
 set -euo pipefail
+# incus reads configuration from any stdin that is not a terminal, and would wait on an open one for good.
+exec </dev/null
 
 SOURCE_IMAGE=${FACTORY_IMAGE_SOURCE:-images:debian/12}
 NODE_VERSION=24.24.0
@@ -61,6 +63,15 @@ in_builder getent hosts deb.debian.org >/dev/null || fail "$builder has no netwo
 # Clones may share a machine-id, which networkd would otherwise put in its DHCP client id, and two sandboxes would then
 # fight over one lease. The bridge knows each by its MAC address. A VM's card is not named eth0, so this matches by type.
 in_builder sh -c 'printf "[Match]\nType=ether\n\n[Network]\nDHCP=ipv4\n\n[DHCPv4]\nClientIdentifier=mac\nUseDomains=true\n" >/etc/systemd/network/10-factory.network'
+
+# A VM has its address half a second before its DNS answers, and takes commands as soon as its agent runs. So the agent
+# waits for DNS. A sandbox that may reach nothing has only the loopback device, and does not wait.
+if [ "${#type_args[@]}" -gt 0 ]; then
+	in_builder sh -c 'mkdir -p /etc/systemd/system/incus-agent.service.d && cat >/etc/systemd/system/incus-agent.service.d/factory.conf' <<'UNIT'
+[Service]
+ExecStartPre=/bin/bash -c 'for try in {1..100}; do { [ "$$(ls /sys/class/net)" = lo ] || getent ahostsv4 llm.factory.internal >/dev/null; } && break; sleep 0.1; done'
+UNIT
+fi
 
 log "install Node.js $NODE_VERSION"
 in_builder sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git sudo xz-utils' >&2

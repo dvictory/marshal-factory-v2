@@ -12,6 +12,8 @@
 #   FACTORY_CONFIG_DIR       where the client certificate goes. Default /etc/marshal-factory.
 #   FACTORY_USER             the user the factory runs as. Default factory.
 set -euo pipefail
+# incus reads configuration from any stdin that is not a terminal, and would wait on an open one for good.
+exec </dev/null
 
 POOL=${FACTORY_INCUS_POOL:-factory}
 PROJECT=${FACTORY_INCUS_PROJECT:-factory}

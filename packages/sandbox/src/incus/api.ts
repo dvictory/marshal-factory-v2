@@ -4,7 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { SandboxApi, SandboxCreateInput, SandboxStatus } from "../api";
 import { freeAddress } from "./address";
-import type { IncusConfig } from "./config";
+import type { IncusConfig, InstanceType } from "./config";
 import { followExec } from "./exec";
 import { devicesOf, Instance, isLive, KEY, type Sandbox, sandboxConfig, sandboxOf, type Snapshot, snapshotConfig, snapshotOf, statusIn, TEMPLATE_SNAPSHOT } from "./instances";
 import { errorOf, IncusError, IncusRest, isBusy } from "./rest";
@@ -39,6 +39,13 @@ export const MAKE_ROOM_IDLE_MS = 5 * 60_000;
 const ACTIVE_WRITE_MS = 30_000;
 const STOP_TIMEOUT_SECONDS = 30;
 const FILE_HEADERS = { "content-type": "application/octet-stream", "x-incus-type": "file", "x-incus-uid": "0", "x-incus-gid": "0", "x-incus-mode": "0600", "x-incus-write": "overwrite" };
+
+/**
+ * A VM's agent gives no exit code for a process a signal ended. A shell around it answers 128 plus the signal, as a container
+ * does. An abort ends only that outer shell, so the command is set to end with it.
+ */
+const VM_SHELL = 'setpriv --pdeathsig KILL bash -c "$0"; exit "$?"';
+const commandIn = (type: InstanceType, command: string) => ["bash", "-c", ...(type === "container" ? [] : [VM_SHELL]), command];
 
 const NOT_RUNNING = /not running|is frozen|agent isn't currently running/i;
 const ALREADY = /already (running|stopped|frozen)|is(n't| not) (running|frozen)/i;
@@ -140,7 +147,7 @@ export class IncusSandboxes implements SandboxApi {
   async exec(sandboxId: string, command: string, _ownerId?: undefined, signal?: AbortSignal) {
     const sandbox = await this.awake(sandboxId);
     const start = () =>
-      this.rest.start("POST", `instances/${sandbox.id}/exec`, { command: ["bash", "-c", command], environment: sandbox.env, "wait-for-websocket": true, interactive: false });
+      this.rest.start("POST", `instances/${sandbox.id}/exec`, { command: commandIn(this.config.instanceType, command), environment: sandbox.env, "wait-for-websocket": true, interactive: false });
     const operation = await this.resuming(sandbox, start);
     return followExec(this.rest, operation, signal);
   }

@@ -89,6 +89,16 @@ Two things on the host can get in the way, and `check` warns about both:
   sudo iptables -I DOCKER-USER -o factorybuild0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
   ```
 
+  A reboot forgets these rules. Only an image build needs them, so run them again before the next one. Sandboxes are not affected.
+
+Last, prove that sandboxes work on this host. The check starts four, and tests commands, files, limits, isolation, egress, snapshots, suspend and the cap. It takes under a minute, needs the units from [step 6](#6-start-it) running, and removes what it made:
+
+```sh
+sudo systemd-run --uid=factory --pipe --wait --quiet --working-directory=/opt/marshal-factory \
+  -p EnvironmentFile=/etc/marshal-factory/factory.env -p EnvironmentFile=/etc/marshal-factory/incus.env \
+  /usr/local/bin/bun apps/workflows/scripts/sandbox-check.ts
+```
+
 ### 5. Sign-in and the owner
 
 Pick the URL people will open, such as `http://factory.lan:3000`. Create a GitHub OAuth app at [GitHub developer settings](https://github.com/settings/applications/new) with that URL as its Homepage URL and `<URL>/api/auth/callback/github` as its callback URL. GitHub only redirects the browser there, so a LAN address works.
@@ -147,6 +157,8 @@ Give each more running job at least one worker slot, and raise `max_connections`
 A container shares the host's kernel. A KVM virtual machine has its own, which is a stronger boundary for code you do not trust, and costs more memory and a slower start. On a host with `/dev/kvm`:
 
 ```sh
+sudo apt install -y qemu-system-x86 qemu-system-modules-spice ovmf
+sudo systemctl restart incus        # it looks for QEMU when it starts
 sudo packages/sandbox/provision/build-incus-image.sh --vm
 sudo sed -i 's/^FACTORY_INCUS_INSTANCE_TYPE=.*/FACTORY_INCUS_INSTANCE_TYPE=virtual-machine/' /etc/marshal-factory/incus.env
 sudo sed -i 's/^FACTORY_SANDBOX_GROUP_ID=.*//' /etc/marshal-factory/incus.env

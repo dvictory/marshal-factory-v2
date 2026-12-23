@@ -148,3 +148,5 @@ These patterns live in `apps/web` so every page gets them the same way.
 The scripts `apps/web/scripts/*-check.ts` exercise a feature against a real database and a real sandbox. CI does not run them. Each one loads `apps/web/src/services.ts`, so it needs `DATABASE_URL` and the other variables that file reads. Each prints JSON lines for you to read.
 
 `apps/web/scripts/lens-check.ts` builds a fake owner principal so it can call the Lens route without a session. That shortcut belongs only in the script. Never copy it into app code.
+
+`apps/workflows/scripts/sandbox-check.ts` proves the sandbox backend against a real Incus, which no test in CI reaches. Run it on the host after a change to `packages/sandbox/src/incus`, `packages/sandbox/provision` or `deploy/incus`. [deploy/README.md](../deploy/README.md#4-incus-and-zfs) has the command.
