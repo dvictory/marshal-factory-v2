@@ -32,6 +32,8 @@ const OPERATION_SUCCEEDED = 200;
 const OPERATION_RUNNING_BELOW = 200;
 /** Incus holds an instance while another operation works on it and refuses the next one with a 400 or a 500. */
 const BUSY = /instance is busy|already running a|currently being used|is being set up/i;
+/** Two instances of which one was cloned from the other, deleted at once: ZFS renames a volume while Incus reads it. The delete succeeds when it is repeated. */
+const DELETE_RACE = /dataset does not exist/i;
 const BUSY_RETRY_MS = 500;
 const BUSY_ATTEMPTS = 20;
 
@@ -86,13 +88,14 @@ export class IncusRest {
     return answer.metadata;
   }
 
-  /** Starts an operation and waits for it, and tries again while Incus reports the instance busy. */
+  /** Starts an operation and waits for it, and tries again while Incus reports the instance busy or a delete lost a race. */
   async run(method: "POST" | "PUT" | "DELETE", resource: string, body?: Json): Promise<Operation> {
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.wait((await this.start(method, resource, body)).id);
       } catch (error) {
-        if (!isBusy(error) || attempt >= BUSY_ATTEMPTS) throw error;
+        const passes = isBusy(error) || (method === "DELETE" && error instanceof IncusError && DELETE_RACE.test(error.message));
+        if (!passes || attempt >= BUSY_ATTEMPTS) throw error;
         await sleep(this.busyRetryMs);
       }
     }

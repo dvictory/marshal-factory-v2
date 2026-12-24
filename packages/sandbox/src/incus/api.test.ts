@@ -420,6 +420,14 @@ test("terminate stops and deletes a running sandbox, waits out a busy instance, 
   await client.terminate(id);
 });
 
+test("terminate repeats a delete that failed because a related sandbox was deleted at the same moment", async () => {
+  const { client } = setup();
+  const { id } = await client.create(spec());
+  incus.failNext("DELETE", id, 500, "Error deleting storage volume: Failed to run: zfs get clones factory/virtual-machines/x@deleted-1: cannot open: dataset does not exist");
+  await client.terminate(id);
+  expect(incus.instances.size).toBe(0);
+});
+
 test("a daemon that is down reads as a passing outage, not as sandboxes that are gone", async () => {
   const config = incusConfig({ FACTORY_INCUS_URL: "unix:///nonexistent/incus.socket" });
   const error = await failure(new IncusSandboxes({ transport: incusTransport(config.endpoint), config }).get("sbx-abc"));
