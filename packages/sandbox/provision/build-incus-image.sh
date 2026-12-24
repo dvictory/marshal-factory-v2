@@ -76,7 +76,10 @@ fi
 log "install Node.js $NODE_VERSION"
 in_builder sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git sudo xz-utils' >&2
 in_builder bash -euc '
-	curl -fsSL --proto =https -o /tmp/node.tar.xz "$1"
+	# As download() in base.sh, which is not here yet: a crawling connection is dropped, and the next goes on from its byte.
+	for floor in 300000 300000 300000 300000 300000 1; do
+		curl -fsSL --proto =https --continue-at - --speed-limit "$floor" --speed-time 8 -o /tmp/node.tar.xz "$1" && break
+	done
 	echo "$2  /tmp/node.tar.xz" | sha256sum -c --quiet
 	tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner
 	rm /tmp/node.tar.xz

@@ -22,7 +22,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type AppCredentials, cloneAccess, gitHubApp, GitHubError, gitHubFetch, prReader, type PrReader, pullRequests, RATE_LIMIT_RETRY, type RetryPolicy, type Secret } from "@factory/github";
 import { linearEndpoint } from "@factory/sources/link";
 import { linearConnection, sourceLinks } from "./sources/links";
-import { baseProvision, incusConfig, incusSandboxes, type NetworkPolicy, SandboxClient } from "@factory/sandbox";
+import { baseProvision, DOCKER_HUB_HOSTS, incusConfig, incusSandboxes, type InstanceType, type NetworkPolicy, SandboxClient } from "@factory/sandbox";
 import type { ChecksDeps } from "./checks/run-checks";
 import type { CommandCrashHook } from "./command/crash";
 import type { CommandDeps } from "./command/run-command";
@@ -48,7 +48,11 @@ import { type CloneCredential, type ConnectionStore, type RepoAccess, TURN_TIMIN
 
 type Env = Record<string, string | undefined>;
 
-export const jobEgress = (llmBaseUrl: string): NetworkPolicy => ({ type: "allow-list", hosts: [new URL(llmBaseUrl).hostname, "registry.npmjs.org", "github.com", "codeload.github.com"] });
+/** Only a virtual machine runs Docker, so only one reaches the registry. */
+export const jobEgress = (llmBaseUrl: string, instanceType: InstanceType): NetworkPolicy => ({
+  type: "allow-list",
+  hosts: [new URL(llmBaseUrl).hostname, "registry.npmjs.org", "github.com", "codeload.github.com", ...(instanceType === "virtual-machine" ? DOCKER_HUB_HOSTS : [])],
+});
 
 export type ProviderSecrets = { provider: ProviderId; values: readonly HandedSecret[] };
 
@@ -145,14 +149,15 @@ export interface RunOptions {
 async function turnDepsOf(db: Db, sandboxes: SandboxClient, { crash, workspace = "clone" }: RunOptions, env: Env): Promise<TurnDeps> {
   const sealingKeys = sealingKeysFrom(env);
   const baseUrl = llmUrlOf(env);
+  const { groupId, instanceType } = incusConfig(env);
   return {
     db,
     sandboxes,
-    groupId: incusConfig(env).groupId,
+    groupId,
     provisionHash: baseProvision().hash,
     tasks: pgTasks(db),
     maxRunning: (await loadSettings(db)).maxRunning,
-    networkPolicy: jobEgress(baseUrl),
+    networkPolicy: jobEgress(baseUrl, instanceType),
     sandboxEnv: {},
     llm: { baseUrl, tokenFor: (turn) => llmTurnToken(sealingKeys, turn), openCallWaitMs: LLM_SETTLE_MS },
     connections: connectionStore(db, sealingKeys),

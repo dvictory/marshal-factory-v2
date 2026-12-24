@@ -23,6 +23,20 @@ AGENT_BROWSER_VERSION=0.45.1
 BROWSER_PACKAGES=(libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libdbus-1-3 libxkbcommon0 libxcomposite1 libxdamage1
 	libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0 libx11-6 libxcb1 libxext6
 	unzip fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei)
+# Docker runs only in a virtual machine: a container sandbox may not start containers of its own.
+DOCKER_VERSION=29.10.2
+DOCKER_COMPOSE_VERSION=5.8.1
+DOCKER_URL=https://download.docker.com/linux/debian/dists/bookworm/pool/stable/amd64
+DOCKER_DEBS=(
+	"containerd.io_2.4.3-1 c33a2fcf3d6bab55bf49567d0455dd463b8a0058eea71f45590261c03e0f1a14"
+	"docker-ce_$DOCKER_VERSION-1 925975d8da0200d614bef652c25d72a4734077be4e24a28acceccc9c8c8776d8"
+	"docker-ce-cli_$DOCKER_VERSION-1 a6e5b68281f6410909cb248cfd11d934a4824f2aa69763b32c580c7a6c12f16a"
+	"docker-ce-rootless-extras_$DOCKER_VERSION-1 18d522e7f9ca11cdf539fdc7fca1b689f3aeb1c2ccfce59e69f62fbe0ae5d2d3"
+	"docker-buildx-plugin_0.39.1-1 b49243d2b4ee56176c298c65a6766ce472a2186bc0c10ab9a5fb80e85f39b87c"
+	"docker-compose-plugin_$DOCKER_COMPOSE_VERSION-1 cfb1c14e163b075f772f47c612ce703e8fc7d5db0bd827e1920ce35646f9b1a4"
+)
+# The driver stops these units by name when a turn or a command ends (packages/driver/src/bin/containers.ts).
+DOCKER_UNIT=factory-docker
 PSTACK_VERSION=0.9.188
 PSTACK_SHA=843f044e93e711ab78a4dbbf617570ca0873f676
 PSTACK_REPO=https://github.com/michael-denyer/pstack-claude.git
@@ -62,6 +76,16 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # runuser keeps root's cwd, and node refuses to start where it can't read the nearest package.json.
 as_runner() { (cd "$WORKSPACE_DIR" && runuser -u "$RUNNER" -- "$@"); }
 npm_quiet() { npm --no-fund --no-audit --no-update-notifier --loglevel=error "$@"; }
+
+# Some connections to a CDN crawl while others made at the same moment are fast. So a slow one is dropped, and a new one
+# goes on from the same byte. The last try takes any speed, for a host whose own link is slow.
+download() {
+	local floor
+	for floor in 300000 300000 300000 300000 300000 1; do
+		curl -fsSL --proto =https --continue-at - --speed-limit "$floor" --speed-time 8 -o "$1" "$2" && return
+	done
+	return 1
+}
 
 check_sha256() {
 	local got
@@ -118,6 +142,64 @@ install_pstack() {
 	rm -rf "$staging"
 }
 
+in_virtual_machine() { ! systemd-detect-virt --quiet --container; }
+
+install_docker() {
+	local staging deb name want
+	staging=$(mktemp -d)
+	for deb in "${DOCKER_DEBS[@]}"; do
+		name=${deb% *}
+		log "download $name"
+		download "$staging/$name.deb" "$DOCKER_URL/$name~debian.12~bookworm_amd64.deb" &
+	done
+	wait
+	for deb in "${DOCKER_DEBS[@]}"; do
+		read -r name want <<<"$deb"
+		check_sha256 "$staging/$name.deb" "$want" || fail "refusing $name"
+	done
+	# The packages bring a daemon that runs as root, which nothing here may use.
+	systemctl mask --quiet docker.service docker.socket containerd.service
+	chmod 0755 "$staging"
+	apt-get install -y -qq --no-install-recommends uidmap slirp4netns "$staging"/*.deb >&2
+	rm -rf "$staging"
+	write_docker_units
+	systemctl daemon-reload
+	systemctl enable --quiet --now "$DOCKER_UNIT.socket"
+}
+
+# The daemon runs as the agent's user and starts when something first opens /run/docker.sock, where every client looks. A
+# container's processes run as other uids, so the unit's cgroup is what ends them. The agent has no systemd session, whose
+# cgroup driver Docker would otherwise expect, so a container's own memory and CPU limits do nothing.
+write_docker_units() {
+	cat >"/etc/systemd/system/$DOCKER_UNIT.socket" <<UNIT
+[Socket]
+ListenStream=/run/docker.sock
+SocketUser=$RUNNER
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
+UNIT
+	cat >"/etc/systemd/system/$DOCKER_UNIT.service" <<UNIT
+[Unit]
+Requires=$DOCKER_UNIT.socket
+After=$DOCKER_UNIT.socket
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=all
+User=$RUNNER
+RuntimeDirectory=$DOCKER_UNIT
+Environment=XDG_RUNTIME_DIR=/run/$DOCKER_UNIT
+# Older Testcontainers releases speak an API version that Docker 29 refuses by default.
+Environment=DOCKER_MIN_API_VERSION=1.24
+ExecStart=/usr/bin/dockerd-rootless.sh -H fd:// --exec-opt native.cgroupdriver=cgroupfs
+TasksMax=$AGENT_TASKS
+TimeoutStopSec=5
+UNIT
+}
+
 runner_home() { getent passwd "$RUNNER" | cut -d: -f6; }
 
 # Codex, Grok and Cursor all discover skills in ~/.agents/skills.
@@ -159,6 +241,8 @@ install() {
 	done
 	apt-get update -qq >&2
 	apt-get install -y -qq --no-install-recommends "${packages[@]}" >&2
+	id -u "$RUNNER" >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash "$RUNNER"
+	if in_virtual_machine; then install_docker; fi
 	apt-get clean
 	rm -rf /var/lib/apt/lists/*
 	echo "EARLYOOM_ARGS=\"$MEMORY_GUARD_ARGS\"" >/etc/default/earlyoom
@@ -182,7 +266,7 @@ install() {
 	local tarball
 	tarball=$(mktemp)
 	log "download $CURSOR_AGENT_URL"
-	curl -fsSL --proto =https -o "$tarball" "$CURSOR_AGENT_URL"
+	download "$tarball" "$CURSOR_AGENT_URL"
 	unpack_cursor "$tarball" "$CURSOR_AGENT_SHA256" "$CURSOR_AGENT_DIR"
 	rm -f "$tarball"
 	chown -R root:root "$CURSOR_AGENT_DIR"
@@ -192,7 +276,7 @@ install() {
 	local zip
 	zip=$(mktemp)
 	log "download $CHROME_HEADLESS_SHELL_URL"
-	curl -fsSL --proto =https -o "$zip" "$CHROME_HEADLESS_SHELL_URL"
+	download "$zip" "$CHROME_HEADLESS_SHELL_URL"
 	unpack_chrome "$zip" "$CHROME_HEADLESS_SHELL_SHA256" "$CHROME_HEADLESS_SHELL_DIR"
 	rm -f "$zip"
 	chown -R root:root "$CHROME_HEADLESS_SHELL_DIR"
@@ -201,7 +285,6 @@ install() {
 
 	install_pstack
 
-	id -u "$RUNNER" >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash "$RUNNER"
 	link_agent_skills
 	mkdir -p "$WORKSPACE_DIR"
 	chown "$RUNNER:$RUNNER" "$WORKSPACE_DIR"
@@ -294,12 +377,29 @@ verify_memory_guard() {
 	[[ "$(pgrep -a earlyoom)" == *" $MEMORY_GUARD_ARGS" ]] || fail "earlyoom does not run with $MEMORY_GUARD_ARGS"
 }
 
+# Prints the version, and nothing in a container. It runs an image made here, since a verify may have no network.
+verify_docker() {
+	in_virtual_machine || return 0
+	local version compose image=factory-verify
+	version=$(as_runner docker version --format '{{.Server.Version}}') || fail "$RUNNER cannot reach Docker"
+	[ "$version" = "$DOCKER_VERSION" ] || fail "docker is $version, want $DOCKER_VERSION"
+	compose=$(as_runner docker compose version --short) || fail "$RUNNER cannot run docker compose"
+	[ "$compose" = "$DOCKER_COMPOSE_VERSION" ] || fail "docker compose is $compose, want $DOCKER_COMPOSE_VERSION"
+	tar -C /usr/libexec/docker -c docker-init | as_runner docker import - "$image" >/dev/null || fail "$RUNNER cannot make a Docker image"
+	as_runner docker run --rm "$image" /docker-init --version >&2 || fail "$RUNNER cannot run a Docker container"
+	# The daemon's state holds an id that every job would share.
+	systemctl stop "$DOCKER_UNIT.socket" "$DOCKER_UNIT.service"
+	rm -rf "$(runner_home)/.local/share/docker"
+	systemctl start "$DOCKER_UNIT.socket"
+	printf '%s' "$version"
+}
+
 verify() {
 	local missing="" tool
 	for tool in node npm git bun claude-agent-acp codex-acp codex agent grok chrome-headless-shell agent-browser runuser prlimit; do have "$tool" || missing="$missing $tool"; done
 	[ -z "$missing" ] || fail "missing tools:$missing"
 
-	local node_version bun_version git_version acp_version sdk_version codex_acp_version cursor_version grok_version chrome_version agent_browser_version pstack_version runner_uid probe_home
+	local node_version bun_version git_version acp_version sdk_version codex_acp_version cursor_version grok_version chrome_version agent_browser_version pstack_version docker_version runner_uid probe_home
 	node_version=$(node -p 'process.versions.node')
 	[ "${node_version%%.*}" -ge "$NODE_MAJOR_MIN" ] || fail "node $node_version is older than $NODE_MAJOR_MIN"
 	bun_version=$(bun --version)
@@ -333,6 +433,7 @@ verify() {
 		agent-browser open 'data:text/html,<h1>ok</h1>' >&2 || fail "$RUNNER cannot open a page with agent-browser"
 	as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent-browser close >&2 || fail "agent-browser did not close the browser"
 	pstack_version=$(verify_skills)
+	docker_version=$(verify_docker)
 	verify_discovery "$probe_home"
 	rm -rf "$probe_home"
 	as_runner node -e "require('$FACTORY_DIR/node_modules/@agentclientprotocol/sdk/package.json')" ||
@@ -342,9 +443,9 @@ verify() {
 	verify_limits
 	verify_no_agent_state
 
-	node -e 'const [node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, runnerUid] = process.argv.slice(1);
-console.log(JSON.stringify({ node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, runnerUid: Number(runnerUid) }));' \
-		"$node_version" "$bun_version" "$git_version" "$acp_version" "$sdk_version" "$codex_acp_version" "$cursor_version" "$grok_version" "$chrome_version" "$agent_browser_version" "$pstack_version" "$runner_uid"
+	node -e 'const [node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, docker, runnerUid] = process.argv.slice(1);
+console.log(JSON.stringify({ node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, docker: docker || null, runnerUid: Number(runnerUid) }));' \
+		"$node_version" "$bun_version" "$git_version" "$acp_version" "$sdk_version" "$codex_acp_version" "$cursor_version" "$grok_version" "$chrome_version" "$agent_browser_version" "$pstack_version" "$docker_version" "$runner_uid"
 }
 
 write_manifest() {

@@ -1,6 +1,7 @@
 import { llmUrlOf, TurnId } from "@factory/core";
 import { createDatabase, sealingKeysFrom, storedGitHubApp } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
+import type { InstanceType } from "@factory/sandbox";
 import { describeDb, freshDatabase, type TestDatabase } from "@factory/testing";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { noCrash } from "./turn/crash";
@@ -51,13 +52,21 @@ describeDb("a task on a database its code has not migrated yet", () => {
 test("job sandboxes reach the model through the factory's proxy, not api.anthropic.com", () => {
   const base = llmUrlOf({ FACTORY_PUBLIC_URL: "https://factory.example" });
   expect(base).toBe("https://factory.example/api/llm");
-  expect(jobEgress(base)).toEqual({ type: "allow-list", hosts: ["factory.example", "registry.npmjs.org", "github.com", "codeload.github.com"] });
+  expect(jobEgress(base, "container")).toEqual({ type: "allow-list", hosts: ["factory.example", "registry.npmjs.org", "github.com", "codeload.github.com"] });
+});
+
+test("only a virtual machine, which can run Docker, reaches Docker Hub", () => {
+  const hosts = (type: InstanceType) => {
+    const policy = jobEgress("https://factory.example/api/llm", type);
+    return policy.type === "allow-list" ? policy.hosts : [];
+  };
+  expect(hosts("virtual-machine").filter((host) => !hosts("container").includes(host))).toEqual(["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"]);
 });
 
 test("behind the egress gateway, job sandboxes reach the proxy by the name only the gateway serves", () => {
   const base = llmUrlOf({ FACTORY_PUBLIC_URL: "http://factory.lan:3000", FACTORY_LLM_URL: "http://llm.factory.internal/api/llm" });
-  expect(jobEgress(base)).toMatchObject({ hosts: expect.arrayContaining(["llm.factory.internal"]) });
-  expect(jobEgress(base)).not.toMatchObject({ hosts: expect.arrayContaining(["factory.lan"]) });
+  expect(jobEgress(base, "container")).toMatchObject({ hosts: expect.arrayContaining(["llm.factory.internal"]) });
+  expect(jobEgress(base, "container")).not.toMatchObject({ hosts: expect.arrayContaining(["factory.lan"]) });
 });
 
 test("prSecrets names each value of the job's provider credential once", () => {

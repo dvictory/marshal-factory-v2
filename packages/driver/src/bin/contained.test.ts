@@ -233,6 +233,24 @@ describe("the agent contained by Linux rlimits as its own user, with the driver 
     expect(() => asRunner(`cat ${second.paths.input}`)).toThrow("Permission denied");
   }, 90_000);
 
+  test("the Docker unit is stopped and its socket opened again before a turn starts, when it is reaped and after a command", async () => {
+    const calls = () => inContainer("cat /tmp/systemctl.log; : > /tmp/systemctl.log").trim().split("\n");
+    const stopped = ["stop factory-docker.socket factory-docker.service", "start factory-docker.socket"];
+    const unit = "/etc/systemd/system/factory-docker.service";
+    inContainer(`install -d /etc/systemd/system && touch ${unit} && : > /tmp/systemctl.log && cat > /usr/local/bin/systemctl && chmod 755 /usr/local/bin/systemctl`, '#!/bin/sh\necho "$*" >> /tmp/systemctl.log\n');
+    try {
+      const { paths } = await runHostile("idle", ["FACTORY_CANCEL_GRACE_MS=200"]);
+      expect(calls(), "at the start").toEqual(stopped);
+      inContainer(`node ${BUNDLE}/driver.mjs reap ${paths.dir.split("/").at(-1)}`);
+      expect(calls(), "at the reap").toEqual(stopped);
+      const text = Buffer.from("id -u").toString("base64");
+      expect(inContainer(`node ${BUNDLE}/driver.mjs exec-command cmd_${"a".repeat(24)} /workspace/demo ${text}`).trim()).toBe(String(RUNNER_UID));
+      expect(calls(), "after a command").toEqual(stopped);
+    } finally {
+      inContainer(`rm -f ${unit} /usr/local/bin/systemctl /tmp/systemctl.log`);
+    }
+  }, 60_000);
+
   test("a fork bomb ends the turn, and none of its processes outlive it", async () => {
     const { events } = await runHostile("fork_bomb");
     const all = await finished(events, 60_000);

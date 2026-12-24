@@ -154,7 +154,7 @@ Give each more running job at least one worker slot, and raise `max_connections`
 
 ## Virtual machines instead of containers
 
-A container shares the host's kernel. A KVM virtual machine has its own, which is a stronger boundary for code you do not trust, and costs more memory and a slower start. On a host with `/dev/kvm`:
+A container shares the host's kernel. A KVM virtual machine has its own, which is a stronger boundary for code you do not trust. It is also the only kind of sandbox where agents can use Docker, so choose it if your test suites use Testcontainers or Compose. It costs more memory (about 680 MB idle, against 50 MB) and a slower start (about 9 seconds, against 1). On a host with `/dev/kvm`:
 
 ```sh
 sudo apt install -y qemu-system-x86 qemu-system-modules-spice ovmf
@@ -167,6 +167,8 @@ sudo systemctl restart factory-web factory-worker factory-egress
 ```
 
 The new group id matters. A snapshot of a container cannot start a virtual machine, and snapshots are looked up by group, so the factory builds a new base snapshot for the new group.
+
+Lower `FACTORY_MAX_SANDBOXES` too, because a virtual machine keeps most of the memory it has once used. Docker in a sandbox reaches Docker Hub. For any other registry, list its hosts under `hosts` in the repo's `.factory/setup.json`.
 
 ## Day to day
 

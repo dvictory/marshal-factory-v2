@@ -1,5 +1,5 @@
 import { createDatabase, sandboxTurns } from "@factory/db";
-import { type CreateSandbox, incusConfig, IncusSandboxes, incusTransport, SandboxClient, type SandboxInfo } from "@factory/sandbox";
+import { type CreateSandbox, DOCKER_HUB_HOSTS, incusConfig, IncusSandboxes, incusTransport, SandboxClient, type SandboxInfo } from "@factory/sandbox";
 import { createHash, randomBytes } from "node:crypto";
 import { networkInterfaces } from "node:os";
 
@@ -120,7 +120,7 @@ try {
     await run(box, "echo after > /root/state");
   });
   let clone!: Box;
-  await step("create from the snapshot", async () => (clone = await boot({ kind: "snapshot", snapshotId }, { type: "allow-list", hosts: [ALLOWED] })));
+  await step("create from the snapshot", async () => (clone = await boot({ kind: "snapshot", snapshotId }, { type: "allow-list", hosts: [ALLOWED, ...DOCKER_HUB_HOSTS] })));
   await step("the clone holds the snapshot's files under its own name and address", async () => {
     expect("its file", await run(clone, "cat /root/state"), "before\n");
     const [one, other] = await Promise.all([box, clone].map((id) => run(id, "hostname; hostname -I")));
@@ -140,6 +140,26 @@ try {
   await step("an agent's browser opens a page and takes a screenshot", async () => {
     await run(clone, `cd /tmp && runuser -u runner -- env HOME=$(getent passwd runner | cut -d: -f6) AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chrome-headless-shell AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_ARGS=--no-sandbox sh -c 'agent-browser open "data:text/html,<h1>ok</h1>" && agent-browser screenshot /tmp/check.png && agent-browser close && test -s /tmp/check.png'`);
   });
+
+  if (settings.instanceType === "virtual-machine") {
+    const asAgent = (command: string) => client.exec(clone, `cd /tmp && runuser -u runner -- bash -c '${command}'`, { timeoutMs: 120_000 });
+    await step("the agent runs a database in Docker and reaches it on a published port", async () => {
+      const pulled = await asAgent("for try in 1 2 3; do timeout 35 docker pull -q postgres:17-alpine && exit; done; exit 1");
+      expect("the pull's exit code", pulled.exitCode, 0);
+      const ran = await asAgent("docker run -d --name db -p 5433:5432 -e POSTGRES_PASSWORD=x postgres:17-alpine >/dev/null && for try in {1..60}; do docker exec db pg_isready -qh 127.0.0.1 && break; sleep 0.5; done; docker exec db psql -h 127.0.0.1 -U postgres -tAc \"select 40 + 2\"");
+      expect("the query's answer", ran.stdout.trim(), "42");
+      expect("the published port", await opens(clone, "127.0.0.1", 5_433), true);
+    });
+    await step("Docker reaches no registry off the allow-list", async () => {
+      const refused = await asAgent("docker pull -q quay.io/prometheus/busybox");
+      if (refused.exitCode === 0 || !/quay\.io.*unrecognized name/s.test(refused.stderr)) throw new Error(`exit ${refused.exitCode}: ${refused.stderr.trim()}`);
+    });
+    await step("stopping the Docker unit ends every container, and the next command starts Docker again with its images", async () => {
+      await run(clone, "systemctl stop factory-docker.socket factory-docker.service; systemctl start factory-docker.socket");
+      expect("postgres processes left", (await client.exec(clone, "pgrep -c postgres")).stdout.trim(), "0");
+      expect("the image", (await asAgent("docker images --format {{.Repository}}")).stdout.trim(), "postgres");
+    });
+  }
 
   await step("suspend stops an unused sandbox", async () => {
     // Incus lists a command as in use for 5 s after its end.
