@@ -354,7 +354,7 @@ These start it, each under a key from `syncRepoKey` (`syncRepo:<repo>:<cause>:<i
 
 No value reaches an event, a log line, a snapshot or the browser. Shorter values are not redacted or scanned, because too many innocent strings would match. The scan matches values as written, so it catches an accident, not a setup command that encodes the value first.
 
-**Warm snapshot.** A warm snapshot is the base snapshot after the repo's setup ran on main, with the checkout removed and the toolchains, system packages and package caches kept. Jobs still run setup (`setup_workspace`), so a warm snapshot only makes it faster. A stale one never makes a job wrong.
+**Warm snapshot.** A warm snapshot is the base snapshot after the repo's setup ran on main, with the checkout removed and the toolchains, system packages and package caches kept. Jobs still run setup (`setup_workspace`), so a warm snapshot only makes it faster. A stale one never makes a job wrong. A snapshot of a virtual machine holds only what the machine has written to its disk, so `snapshots.create` in `packages/sandbox/src/incus/api.ts` runs `sync` in it first, and takes no snapshot when that fails. Without it, a package cache filled seconds earlier comes back as empty files, and every job that starts from it fails at setup.
 
 **Docker, in virtual machines only.** On a factory with `FACTORY_INCUS_INSTANCE_TYPE=virtual-machine`, `base.sh` also installs a pinned Docker with Compose and Buildx, so an agent can run suites built on Testcontainers. A container sandbox has none, because Incus keeps an unprivileged container from starting containers of its own.
 

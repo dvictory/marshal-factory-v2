@@ -118,7 +118,7 @@ try {
 
   let snapshotId!: Awaited<ReturnType<SandboxClient["snapshot"]>>["id"];
   await step("snapshot", async () => {
-    await run(box, "echo before > /root/state; sync");
+    await run(box, "echo before > /root/state; mkdir /root/fresh; for i in $(seq 2000); do echo $i > /root/fresh/$i; done");
     snapshotId = (await client.snapshot(box, { name: "check", ttlSeconds: 1_800 })).id;
     await run(box, "echo after > /root/state");
   });
@@ -126,6 +126,7 @@ try {
   await step("create from the snapshot", async () => (clone = await boot({ kind: "snapshot", snapshotId }, { type: "allow-list", hosts: [ALLOWED, ...DOCKER_HUB_HOSTS] })));
   await step("the clone holds the snapshot's files under its own name and address", async () => {
     expect("its file", await run(clone, "cat /root/state"), "before\n");
+    expect("files written right before the snapshot", await run(clone, "cat /root/fresh/* | sort -n | md5sum"), await run(clone, "seq 2000 | md5sum"));
     const [one, other] = await Promise.all([box, clone].map((id) => run(id, "hostname; hostname -I")));
     if (one!.split("\n").some((line, i) => line !== "" && line === other!.split("\n")[i])) throw new Error(`both are ${one}`);
   });

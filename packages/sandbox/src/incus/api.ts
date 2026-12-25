@@ -38,6 +38,7 @@ export const MAKE_ROOM_IDLE_MS = 5 * 60_000;
 /** Writing the last use to Incus on every command would double the calls, and the idle timeout is counted in minutes. */
 const ACTIVE_WRITE_MS = 30_000;
 const STOP_TIMEOUT_SECONDS = 30;
+const FLUSH_TIMEOUT_MS = 30_000;
 const FILE_HEADERS = { "content-type": "application/octet-stream", "x-incus-type": "file", "x-incus-uid": "0", "x-incus-gid": "0", "x-incus-mode": "0600", "x-incus-write": "overwrite" };
 
 /**
@@ -181,6 +182,8 @@ export class IncusSandboxes implements SandboxApi {
     create: async (input: { sandboxId: string; name: string; ttlSeconds: number }) => {
       const source = await this.sandbox(input.sandboxId);
       const id = SnapshotId.parse(newId("snp"));
+      const began = Date.now();
+      await this.flushDisk(source);
       await this.rest.run("POST", `instances/${source.id}/snapshots`, { name: id, stateful: false });
       const copying = await this.rest.start("POST", "instances", {
         name: id,
@@ -190,7 +193,7 @@ export class IncusSandboxes implements SandboxApi {
         devices: devicesOf(this.config, null),
         start: false,
       });
-      const copied = await this.rest.waitAtMost(copying.id, this.timings.operationMs);
+      const copied = await this.rest.waitAtMost(copying.id, Math.max(0, this.timings.operationMs - (Date.now() - began)));
       if (!copied) return { id, sandboxGroupId: source.groupId, status: "creating" as const, sizeBytes: null };
       await this.rest.run("DELETE", `instances/${source.id}/snapshots/${id}`).catch(() => {});
       return this.snapshots.get({ sandboxGroupId: source.groupId, snapshotId: id });
@@ -290,6 +293,23 @@ export class IncusSandboxes implements SandboxApi {
       await this.resume(sandbox.id);
       return work();
     }
+  }
+
+  /**
+   * A snapshot holds what a VM has written to its disk, and files its kernel still keeps in memory come back empty in every
+   * clone. A container's files are the host's own, so ZFS snapshots them whole.
+   */
+  private async flushDisk(sandbox: Sandbox): Promise<void> {
+    if (this.config.instanceType === "container" || sandbox.incusStatus !== "Running") return;
+    const failed = (why: string, cause?: unknown) => new IncusError(`sandbox ${sandbox.id} could not write its files to disk before the snapshot: ${why}`, 500, { cause });
+    const timeout = AbortSignal.timeout(FLUSH_TIMEOUT_MS);
+    let exitCode: number | null = null;
+    try {
+      for await (const event of await this.exec(sandbox.id, "sync", undefined, timeout)) if (event.type === "exit") exitCode = event.exit_code;
+    } catch (error) {
+      throw failed((error as Error).message, error);
+    }
+    if (exitCode !== 0) throw failed(`sync exited ${exitCode}`);
   }
 
   private async awake(sandboxId: string): Promise<Sandbox> {

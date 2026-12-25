@@ -297,6 +297,34 @@ describe("snapshots", () => {
     expect(instance(clone.id).devices.eth0?.type).toBe("nic");
   });
 
+  test("a VM writes its files to disk before its snapshot, or clones would find them empty", async () => {
+    const { client } = setup({ FACTORY_INCUS_INSTANCE_TYPE: "virtual-machine" });
+    const { id } = await client.create(spec());
+    const order: string[] = [];
+    incus.onExec = (command) => (order.push(command), {});
+    incus.beforeOperation = (_method, path) => void (path === `/1.0/instances/${id}/snapshots` && order.push("snapshot"));
+    await client.snapshot(id, { name: "warm", ttlSeconds: 0 });
+    expect(order.slice(0, 2)).toEqual(["sync", "snapshot"]);
+  });
+
+  test("a VM that cannot write its files to disk gets no snapshot", async () => {
+    const { client } = setup({ FACTORY_INCUS_INSTANCE_TYPE: "virtual-machine" });
+    const { id } = await client.create(spec());
+    incus.onExec = () => ({ exitCode: 1 });
+    expect(await failure(client.snapshot(id, { name: "warm", ttlSeconds: 0 }))).toMatchObject({ message: expect.stringContaining("sync exited 1") });
+    expect([...incus.instances.keys()]).toEqual([id]);
+    expect([...instance(id).snapshots.keys()]).toEqual([]);
+  });
+
+  test("a container's snapshot runs nothing in it, because its files are already the host's", async () => {
+    const { client } = setup();
+    const { id } = await client.create(spec());
+    const commands: string[] = [];
+    incus.onExec = (command) => (commands.push(command), {});
+    await client.snapshot(id, { name: "warm", ttlSeconds: 0 });
+    expect(commands).toEqual([]);
+  });
+
   test("a template is no sandbox: it is not listed, not counted and cannot be terminated as one", async () => {
     const { client } = setup({ FACTORY_MAX_SANDBOXES: "2" });
     const { id } = await client.create(spec());
