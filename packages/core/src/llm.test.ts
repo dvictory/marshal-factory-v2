@@ -42,9 +42,13 @@ describe("usage from a stream", () => {
 });
 
 describe("cost", () => {
-  test("opus 5.5: input, cache writes, cache reads, output and web searches at list price", () => {
+  test.each([
+    ["claude-opus-5-6", 37_230_000_000],
+    ["claude-opus-5-5", 37_230_000_000],
+    ["claude-sonnet-5-6", 18_630_000_000],
+  ] as const)("%s: input, cache writes, cache reads, output and web searches at list price", (model, cost) => {
     const usage = { input: 1_000_000, output: 1_000_000, cacheWrite5m: 1_000_000, cacheWrite1h: 1_000_000, cacheRead: 1_000_000, webSearches: 3, fast: false, geoPinned: false };
-    expect(llmCostNanoUsd("claude-opus-5-5", usage)).toBe(37_230_000_000);
+    expect(llmCostNanoUsd(model, usage)).toBe(cost);
   });
 
   test("fast mode doubles the token price", () => {

@@ -70,7 +70,7 @@ export interface LlmProxyDeps {
   openCalls: OpenCalls;
 }
 
-/** The betas claude-agent-acp 0.110.1 (Claude Code 2.1.330) sends, measured; its title call adds structured outputs. A CLI bump that adds one fails loudly. */
+/** The betas claude-agent-acp 0.119.2 (Claude Code 2.1.355) sends, measured; its title call adds structured outputs. A CLI bump that adds one fails loudly. */
 const MESSAGES_BETAS = [
   "claude-code-20250219",
   "interleaved-thinking-2025-05-14",

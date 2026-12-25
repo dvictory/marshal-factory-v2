@@ -17,12 +17,12 @@ const TOOLS = ["Agent", "Bash", "Edit", "ListAgents", "Read", "ReportFindings", 
 }));
 
 const SYSTEM = [
-  { type: "text", text: "x-anthropic-billing-header: cc_version=2.1.330.067; cc_entrypoint=sdk-ts;" },
+  { type: "text", text: "x-anthropic-billing-header: cc_version=2.1.355.aed; cc_entrypoint=sdk-ts;" },
   { type: "text", text: longText("You are a Claude agent"), ...cached },
   { type: "text", text: longText("You are an agent working with the user"), ...cached },
 ];
 
-const METADATA = { user_id: JSON.stringify({ device_id: "0".repeat(64), account_uuid: "", session_id: "00000000-0000-4000-8000-000000000000" }) };
+const METADATA = { user_id: JSON.stringify({ device_id: "0".repeat(64), account_uuid: "", session_id: "00000000-0000-4000-8000-000000000000", cc_entrypoint: "sdk-ts" }) };
 
 const PNG = { type: "base64", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", media_type: "image/png" };
 const PDF = { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjEKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCg==" };
@@ -33,7 +33,7 @@ const step = (n: number, name: string, input: Record<string, unknown>, result: u
 ];
 
 /**
- * The shapes of the requests claude-agent-acp 0.110.1 (Claude Code 2.1.330) sent, recorded against a fake upstream:
+ * The shapes of the requests claude-agent-acp 0.119.2 (Claude Code 2.1.355) sent, recorded against a fake upstream:
  * field sets, block types and nesting as recorded, long text shortened.
  */
 export const CLI_MAIN_CALL = {
