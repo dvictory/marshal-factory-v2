@@ -14,6 +14,12 @@ export interface MergePin {
 /** `refused` carries GitHub's message verbatim: a 405 covers conflicts, failing required checks, missing approvals, a branch behind and a draft, and only the text tells them apart. */
 export type MergeAnswer = { kind: "merged"; sha: string } | { kind: "head_moved" } | { kind: "refused"; status: number; message: string };
 
+/** Another merge moved the base branch while GitHub made this one. Nothing is wrong with the pull request, so the same merge works a moment later. */
+export class BaseMoved extends Error {
+  override readonly name = "BaseMoved";
+}
+const BASE_MOVED = /base branch was modified/i;
+
 const Merged = z.object({ sha: z.string().regex(/^[0-9a-f]{40}$/), merged: z.literal(true) });
 const REFUSALS = new Set([403, 404, 405, 422]);
 
@@ -26,6 +32,7 @@ export async function mergePull(call: GrantCall, repo: RepoFullName, number: num
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
     if (error.status === 409) return { kind: "head_moved" };
+    if (error.status === 405 && BASE_MOVED.test(error.message)) throw new BaseMoved(error.githubMessage ?? error.message);
     if (REFUSALS.has(error.status) && !/rate limit/i.test(error.message)) return { kind: "refused", status: error.status, message: error.githubMessage ?? error.message };
     throw error;
   }
