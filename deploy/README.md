@@ -271,4 +271,5 @@ Sandboxes and snapshots need no backup. The factory builds new ones.
 | Sandboxes read "the sandbox host did not answer" | `systemctl status incus`, then `deploy/incus/setup.sh check` |
 | The base snapshot fails to build | The error under **Snapshots** on **Health**. A download that failed is usually a host missing from the builder's allow-list or an egress gateway that is down. |
 | A command in a sandbox cannot reach a host | `journalctl -u factory-egress`. Each refusal names the host. A name on your LAN also needs `FACTORY_EGRESS_PRIVATE_HOSTS`. |
+| An agent's sign-in fails with "failed to lookup address information" | `sudo deploy/incus/setup.sh check`. If it names `raw.dnsmasq`, the bridge is older than this setting. Set it with `sudo incus network set factorybr0 --project default raw.dnsmasq="$(printf 'no-resolv\naddress=/#/10.77.0.1\nlocal=/#/')"`. |
 | Every task waits | `sudo -u postgres psql factory -c "select task, state, attempts, error from task_runs order by created_at desc limit 20"` |

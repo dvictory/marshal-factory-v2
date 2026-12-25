@@ -22,6 +22,10 @@ BUILD_BRIDGE=${FACTORY_BUILD_NETWORK:-factorybuild0}
 ACL=factory-egress
 BRIDGE_ADDRESS=${FACTORY_BRIDGE_ADDRESS:-10.77.0.1/22}
 GATEWAY=${BRIDGE_ADDRESS%/*}
+# Every name resolves to the gateway, and dnsmasq asks no other server, so DNS is no way out either. `local` makes it answer
+# "no such record" for every type but A. Without it dnsmasq refuses them, and programs built on musl, such as the Codex and
+# Grok CLIs, then fail the whole lookup.
+BRIDGE_DNS=$(printf 'no-resolv\naddress=/#/%s\nlocal=/#/' "$GATEWAY")
 ZFS_SOURCE=${FACTORY_ZFS_SOURCE:-}
 ZFS_SIZE=${FACTORY_ZFS_SIZE:-200GiB}
 CONFIG_DIR=${FACTORY_CONFIG_DIR:-/etc/marshal-factory}
@@ -78,6 +82,7 @@ check() {
 		expect_value "$BRIDGE security.acls" "$ACL" "$(network_value security.acls)"
 		expect_value "$BRIDGE security.acls.default.egress.action" reject "$(network_value security.acls.default.egress.action)"
 		expect_value "$BRIDGE security.acls.default.ingress.action" reject "$(network_value security.acls.default.ingress.action)"
+		expect_value "$BRIDGE raw.dnsmasq" "$BRIDGE_DNS" "$(network_value raw.dnsmasq)"
 	else absent "sandbox bridge $BRIDGE"; fi
 	if have_network "$BUILD_BRIDGE"; then ok "image build bridge $BUILD_BRIDGE"; else absent "image build bridge $BUILD_BRIDGE"; fi
 
@@ -121,11 +126,10 @@ apply() {
 		incus network acl create "$ACL" --project default
 		incus network acl rule add "$ACL" egress action=allow protocol=tcp destination="$GATEWAY/32" destination_port=80,443 --project default
 	fi
-	# Every name resolves to the gateway, and dnsmasq asks no other server, so DNS is no way out either.
 	have_network "$BRIDGE" || incus network create "$BRIDGE" --project default --type bridge \
 		ipv4.address="$BRIDGE_ADDRESS" ipv4.nat=false ipv6.address=none \
 		security.acls="$ACL" security.acls.default.egress.action=reject security.acls.default.ingress.action=reject \
-		raw.dnsmasq="$(printf 'no-resolv\naddress=/#/%s' "$GATEWAY")"
+		raw.dnsmasq="$BRIDGE_DNS"
 	have_network "$BUILD_BRIDGE" || incus network create "$BUILD_BRIDGE" --project default --type bridge ipv4.address=auto ipv4.nat=true ipv6.address=none
 
 	# The restrictions keep whoever holds the factory's certificate from mounting the host's disks or running a privileged container.

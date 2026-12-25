@@ -106,6 +106,9 @@ try {
     expect("the gateway's answer for http://example.com", await curl(box, "http://example.com"), "403");
     expect("a name lookup", (await run(box, "getent ahostsv4 example.com | awk 'NR == 1 { print $1 }'")).trim(), (await api.bridgeAddress()).split("/")[0]);
   });
+  await step("a lookup of a record the bridge does not serve is answered, not refused, or programs built on musl find no host", async () => {
+    expect("the answer for an IPv6 address", (await run(box, `node -e 'require("node:dns").resolve6("${ALLOWED}", (error) => console.log(error?.code))'`)).trim(), "ENODATA");
+  });
   await step("reaches no port of the host but the gateway's", async () => {
     const addresses = Object.values(networkInterfaces()).flatMap((list) => list ?? []).filter((entry) => entry.family === "IPv4" && !entry.internal);
     const tries = addresses.flatMap(({ address }) => [22, 53, 3000, 5432, 8443].map(async (port) => ((await opens(box, address, port)) ? [`${address}:${port}`] : [])));
