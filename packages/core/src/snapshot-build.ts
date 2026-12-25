@@ -35,7 +35,7 @@ export function warmSnapshotState({ newest, ready, stale }: { newest: SnapshotBu
   return stale ? "stale" : "none";
 }
 
-/** The hour lets a run that died before it wrote its row be retried once Render's dedupe no longer returns it. */
+/** The hour lets a run that died before it wrote its row be retried once the queue no longer dedupes its key. */
 export const baseBuildKey = (hash: ProvisionHash, group: SandboxGroupId, priorBuilds: number, at: Date): string =>
   `buildBaseSnapshot:${hash.slice(0, 12)}:${group}:${priorBuilds}:${Math.floor(at.getTime() / 3_600_000)}`;
 
@@ -59,7 +59,7 @@ export const warmFileLines = (recipe: Recipe, tree: readonly TreeFile[]): string
     .sort();
 
 /**
- * Everything a warm snapshot depends on: the base it is built on, the group Render restores it in, the recipe, and the
+ * Everything a warm snapshot depends on: the base it is built on, the group the sandbox host restores it in, the recipe, and the
  * digest of its key files. `warmFiles` is that digest, or `truncated:<main sha>` when GitHub did not list main's whole
  * tree, so such a repo's key moves with every main it is read at.
  */

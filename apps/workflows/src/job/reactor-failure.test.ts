@@ -84,7 +84,7 @@ describeDb("a reactor run that fails", () => {
 
     await expect(advanceJob(d, { job: c.job })).rejects.toThrow("terminate is broken");
     expect((await wakeAt(c))?.getTime(), "the wake waits the first backoff").toBe(start + REACTOR_BACKOFF.firstMs);
-    await expect(advanceJob(d, { job: c.job }), "Render's retry of the same run").rejects.toThrow();
+    await expect(advanceJob(d, { job: c.job }), "the queue's retry of the same run").rejects.toThrow();
     expect(await facts(c, "reactor.failed"), "a second run in the window counts nothing").toMatchObject([{ step: "release", n: 1, error: "TypeError: terminate is broken" }]);
 
     for (const [n, waited] of [[2, 1], [3, 2], [4, 4]] as const) {

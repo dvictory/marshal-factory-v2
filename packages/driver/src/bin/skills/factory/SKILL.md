@@ -46,6 +46,8 @@ When you are blocked:
 2. Run the changed behavior on the real artifact, not a proxy. A test that passed before your change proves nothing about it.
 3. Put what you ran and what you saw in the assessment. Say which checks you could not run and why.
 
+If `docker version` shows a server, Docker works here without root. Run the suites that need it, such as those built on Testcontainers. Images come from Docker Hub, and any other registry works only if the repo's recipe lists its hosts. Containers end when your turn does. If there is no server, say in the assessment which suites you could not run.
+
 Then call `request_pr` once, with a title, a body and your assessment, and end your turn.
 
 ## Check pages in the browser

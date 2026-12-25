@@ -1,6 +1,6 @@
 import { SandboxId } from "@factory/core";
+import { cancelTaskRun, type Db, loadTaskRun, type TaskRunRow } from "@factory/db";
 import type { SandboxClient } from "@factory/sandbox";
-import { z } from "zod";
 
 export interface Faults {
   cancelRun(runId: string): Promise<void>;
@@ -12,56 +12,59 @@ export interface Faults {
 }
 
 export interface RunControl {
-  cancelTaskRun(runId: string): Promise<void>;
-  getTaskRun(runId: string): Promise<{ attempts: readonly unknown[]; status: string }>;
+  cancel(runId: string): Promise<unknown>;
+  load(runId: string): Promise<Pick<TaskRunRow, "attempts" | "state"> | null>;
 }
+
+export const queueControl = (db: Db): RunControl => ({ cancel: (runId) => cancelTaskRun(db, runId), load: (runId) => loadTaskRun(db, runId) });
 
 type Env = Record<string, string | undefined>;
 
-export interface RenderFaultsDeps {
-  apiKey: string;
+/** Runs one command on the factory's host and rejects when it fails. */
+export type HostCommand = (argv: readonly string[]) => Promise<void>;
+
+export interface HostFaultsDeps {
   env: Env;
   runs: RunControl;
-  sandboxes: () => Promise<SandboxClient>;
-  fetchFn?: typeof fetch;
+  sandboxes: SandboxClient;
+  command: HostCommand;
 }
 
-const Services = z.array(z.object({ service: z.object({ id: z.string(), name: z.string() }) }));
+const runFaults = (runs: RunControl) => {
+  const loaded = async (runId: string) => {
+    const run = await runs.load(runId);
+    if (!run) throw new Error(`no run ${runId}`);
+    return run;
+  };
+  return {
+    cancelRun: async (runId: string) => void (await runs.cancel(runId)),
+    runAttempts: async (runId: string) => (await loaded(runId)).attempts,
+    runStatus: async (runId: string) => (await loaded(runId)).state,
+  };
+};
 
-const runFaults = (runs: RunControl) => ({
-  cancelRun: (runId: string) => runs.cancelTaskRun(runId),
-  runAttempts: async (runId: string) => (await runs.getTaskRun(runId)).attempts.length,
-  runStatus: async (runId: string) => (await runs.getTaskRun(runId)).status,
-});
+const UNIT = /^[A-Za-z0-9@_.-]+$/;
 
-export function renderFaults({ apiKey, env, runs, sandboxes, fetchFn = fetch }: RenderFaultsDeps): Faults {
-  const headers = { authorization: `Bearer ${apiKey}`, accept: "application/json" };
-
-  async function webServiceId(): Promise<string> {
-    const name = env.FACTORY_WEB_NAME || "factory-web";
-    const query = new URLSearchParams({ name, type: "web_service", limit: "100" });
-    const response = await fetchFn(`https://api.render.com/v1/services?${query}`, { headers });
-    if (!response.ok) throw new Error(`GET /v1/services returned ${response.status}`);
-    const found = Services.parse(await response.json()).filter((entry) => entry.service.name === name);
-    if (found.length !== 1 || !found[0]) throw new Error(`${found.length} web services are named ${name}; set FACTORY_WEB_NAME to the one to restart`);
-    return found[0].service.id;
-  }
-
+export function hostFaults({ env, runs, sandboxes, command }: HostFaultsDeps): Faults {
+  const unit = env.FACTORY_WEB_UNIT || "factory-web.service";
+  if (!UNIT.test(unit)) throw new Error(`FACTORY_WEB_UNIT is not a systemd unit name: ${unit}`);
   return {
     ...runFaults(runs),
-    async restartWeb() {
-      const id = await webServiceId();
-      const response = await fetchFn(`https://api.render.com/v1/services/${id}/restart`, { method: "POST", headers });
-      if (!response.ok) throw new Error(`POST /v1/services/${id}/restart returned ${response.status}`);
-    },
-    terminateSandbox: async (sandboxId) => (await sandboxes()).terminate(SandboxId.parse(sandboxId)),
-    sandboxStatus: async (sandboxId) => (await (await sandboxes()).get(SandboxId.parse(sandboxId))).status,
+    restartWeb: () => command(["systemctl", "restart", unit]),
+    terminateSandbox: (sandboxId) => sandboxes.terminate(SandboxId.parse(sandboxId)),
+    sandboxStatus: async (sandboxId) => (await sandboxes.get(SandboxId.parse(sandboxId))).status,
   };
 }
 
-const notLocal = (what: string) => () => Promise.reject(new Error(`${what} needs a live run; the local factory has no Render services or sandboxes to hit`));
+export const spawnCommand: HostCommand = async (argv) => {
+  const child = Bun.spawn([...argv], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+  const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+  if (code !== 0) throw new Error(`${argv.join(" ")} exited ${code}: ${stderr.trim()}`);
+};
 
-/** The local Workflows server answers run reads and cancels; the dashboard and the sandboxes are not Render's there. */
+const notLocal = (what: string) => () => Promise.reject(new Error(`${what} needs a live run; the local factory has no systemd unit or Incus sandbox to hit`));
+
+/** The local factory has the same queue; its dashboard and sandboxes are plain processes and directories. */
 export const localFaults = (runs: RunControl): Faults => ({
   ...runFaults(runs),
   restartWeb: notLocal("restartWeb"),

@@ -10,7 +10,7 @@ The Inbox is devl's triage desk: one card, `Needs you`, with a count (`N need yo
 - `inbox-answer` starts a follow-up turn that resumes the agent's session. Local.
 - `inbox-failed` lists a failed job with its reason, `Dismiss` and `Retry job`. Local, after a stop. A job whose repository setup failed reads `The repository's setup failed: <step> (exit <code>).` Local, through `checks/recipe-setup.ts`.
 - `inbox-stuck` lists a job the factory keeps failing to advance (3 failed reactor runs in a row) or an effect it gave up on, with the reason chip `Keeps failing` or `Gave up`, the full sentence `The factory keeps failing to advance this job: <error>` (or `The factory gave up on <action> after <n> attempts: <error>`, or `A command could not be stopped; the sandbox is left running: <reason>`), and `Dismiss`. The item leaves once a run reaches a wait. Covered by `apps/workflows/src/job/reactor-failure.test.ts`; locally it needs a step that throws, so no check drives it.
-- `inbox-review` lists a PR to review with approve and request changes, and `inbox-revert` lists a failed revert. Render only, because local jobs never open a PR.
+- `inbox-review` lists a PR to review with approve and request changes, and `inbox-revert` lists a failed revert. Deployed only, because local jobs never open a PR.
 - `activity-filed` lists `octocat filed <title>` after a job is submitted. Local.
 - `activity-actions` lists `octocat stopped <title>` and the other intents a person records. Local for any press the page accepts.
 

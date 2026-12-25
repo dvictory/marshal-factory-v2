@@ -19,9 +19,9 @@ export interface AuthConfig {
 }
 
 export function authConfig(env: Record<string, string | undefined>): AuthConfig {
-  const baseURL = env.BETTER_AUTH_URL || env.RENDER_EXTERNAL_URL;
+  const baseURL = env.BETTER_AUTH_URL || env.FACTORY_PUBLIC_URL;
   const missing: string[] = REQUIRED.filter((name) => !env[name]);
-  if (!baseURL) missing.push("BETTER_AUTH_URL or RENDER_EXTERNAL_URL");
+  if (!baseURL) missing.push("BETTER_AUTH_URL or FACTORY_PUBLIC_URL");
   if (missing.length > 0) throw new Error(`Sign-in is not configured: set ${missing.join(", ")}.`);
   const value = (name: (typeof REQUIRED)[number]) => env[name] ?? "";
   return {

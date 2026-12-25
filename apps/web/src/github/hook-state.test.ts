@@ -11,7 +11,7 @@ import { type HookState, readHookState } from "./hook-state";
 const router = { refresh: () => {} } as unknown as NonNullable<Parameters<typeof AppRouterContext.Provider>[0]["value"]>;
 const renderToStaticMarkup = (node: ReactNode) => renderMarkup(createElement(AppRouterContext.Provider, { value: router }, node));
 
-const ORIGIN = "https://factory-web.onrender.com";
+const ORIGIN = "https://factory.example";
 const HERE = `${ORIGIN}/api/github/webhook`;
 
 async function stateOf(setup: (github: FakeGitHub) => void): Promise<HookState> {

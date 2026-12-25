@@ -20,7 +20,7 @@ export async function configureWebhook(_previous: WebhookState, form: FormData):
     return { kind: "started", rotate: form.get("rotate") === "true", requestId: requestId.data };
   } catch (error) {
     console.error(JSON.stringify({ level: "warn", component: "web", msg: "configureWebhook did not start", error: String(error) }));
-    return { kind: "error", message: "Render could not be reached, so nothing changed. Try again in a minute." };
+    return { kind: "error", message: "The task queue could not be reached, so nothing changed. Try again in a minute." };
   }
 }
 

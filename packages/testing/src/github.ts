@@ -38,9 +38,12 @@ export type FakeCheckRun = {
   status: "queued" | "in_progress" | "completed";
   conclusion: string | null;
   app: string;
+  /** Runs share one suite unless told otherwise; each workflow run has its own. */
+  suite?: number;
   output?: { title: string | null; summary: string | null; text: string | null };
   annotations?: { path: string; line: number; message: string }[];
 };
+export type FakeWorkflowRun = { suite: number; workflow: number; event: string; branch: string | null };
 export type FakeReviewComment = { path: string; line: number | null; body: string };
 export type FakeReview = { id: number; login: string; type: "User" | "Bot"; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED"; body: string; submittedAt: string };
 /** "all" like a token minted without a `repositories` list: it reaches every repo of its installation. */
@@ -122,6 +125,7 @@ export class FakeGitHub {
   readonly hookFailures: number[] = [];
   readonly installationPermissions = new Map<number, Permissions>();
   readonly checkRuns = new Map<string, FakeCheckRun[]>();
+  readonly workflowRuns = new Map<string, FakeWorkflowRun[]>();
   readonly statuses = new Map<string, { context: string; state: "error" | "failure" | "pending" | "success" }[]>();
   readonly reviews = new Map<number, FakeReview[]>();
   /** `status` defaults to modified, as GitHub always sends one. */
@@ -858,7 +862,7 @@ export class FakeGitHub {
       const output = (r: FakeCheckRun) => ({ title: r.output?.title ?? null, summary: r.output?.summary ?? null, text: r.output?.text ?? null, annotations_count: annotationsOf(r).length });
       return [
         200,
-        { total_count: runs.length, check_runs: runs.map((r) => ({ id: r.id, name: r.name, status: r.status, conclusion: r.conclusion, app: { slug: r.app }, details_url: `https://ci.example/${r.id}`, output: output(r) })) },
+        { total_count: runs.length, check_runs: runs.map((r) => ({ id: r.id, name: r.name, status: r.status, conclusion: r.conclusion, app: { slug: r.app }, check_suite: { id: r.suite ?? 1 }, details_url: `https://ci.example/${r.id}`, output: output(r) })) },
       ];
     }
     if (parts[0] === "commits" && parts[2] === "status") {
@@ -872,6 +876,11 @@ export class FakeGitHub {
       const run = [...this.checkRuns.values()].flat().find((r) => r.id === Number(parts[1]));
       if (!run) throw new Refusal(404, "Not Found");
       return [200, annotationsOf(run).map((a) => ({ path: a.path, start_line: a.line, end_line: a.line, annotation_level: "failure", message: a.message, title: null }))];
+    }
+    if (parts[0] === "actions" && parts[1] === "runs" && parts.length === 2) {
+      this.authorize(authorization, repo, "actions", "read");
+      const runs = this.workflowRuns.get(query.get("head_sha") ?? "") ?? [];
+      return [200, { total_count: runs.length, workflow_runs: runs.map((r) => ({ check_suite_id: r.suite, workflow_id: r.workflow, event: r.event, head_branch: r.branch })) }];
     }
     if (parts[0] === "actions" && parts[1] === "jobs" && parts[3] === "logs") {
       this.authorize(authorization, repo, "actions", "read");

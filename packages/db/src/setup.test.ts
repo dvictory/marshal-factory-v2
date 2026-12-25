@@ -49,7 +49,7 @@ describeDb("the setup facts on Postgres", () => {
       passkey: false,
       keyBackedUp: false,
       gitHubApp: false,
-      webhookSecret: false,
+      webhookReady: false,
       providerConnected: false,
       serverKey: false,
       baseSnapshot: "not_started",
@@ -60,10 +60,10 @@ describeDb("the setup facts on Postgres", () => {
     });
 
     await saveGitHubApp(pg.db, keys, { appId: 1, slug: "marshal-factory", htmlUrl: "https://github.com/apps/marshal-factory", ownerLogin: "octocat", clientId: "Iv1.1" }, { clientSecret: "c", webhookSecret: null, privateKey: "k" });
-    expect(await loadSetupFacts(pg.db, keys, true, OWNER)).toMatchObject({ gitHubApp: true, webhookSecret: false, serverKey: true });
+    expect(await loadSetupFacts(pg.db, keys, true, OWNER)).toMatchObject({ gitHubApp: true, webhookReady: false, serverKey: true });
 
     await setWebhookSecret(pg.db, keys, SECRET);
-    expect((await loadSetupFacts(pg.db, keys, false, OWNER)).webhookSecret).toBe(true);
+    expect((await loadSetupFacts(pg.db, keys, false, OWNER)).webhookReady).toBe(true);
 
     await saveConnection(pg.db, keys, "codex", { method: "api_key", apiKey: "sk-test-4f2a" }, actorOf("owner-1"));
     await pg.db.insert(baseSnapshots).values({

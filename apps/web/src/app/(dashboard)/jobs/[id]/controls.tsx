@@ -323,7 +323,7 @@ const KEPT_SANDBOX_DAYS = JOB_LIMITS.keptSandboxMs / 86_400_000;
 
 /** A stopped job is a failed one, so the reactor keeps its sandbox as it keeps any failed job's. */
 export const stoppingText = (sandbox: boolean) =>
-  sandbox ? `Stopping. The turn ends, then the job stops. Its Render sandbox is kept for ${KEPT_SANDBOX_DAYS} days.` : "Stopping. The turn ends, then the job stops.";
+  sandbox ? `Stopping. The turn ends, then the job stops. Its sandbox is kept for ${KEPT_SANDBOX_DAYS} days.` : "Stopping. The turn ends, then the job stops.";
 
 /** The message box and Interrupt. Their states come from the facts in the view, never from an action's return value. Stop lives in the job's header. */
 export function JobControls({ job, view }: { job: string; view: JobView }) {

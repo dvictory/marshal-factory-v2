@@ -105,9 +105,9 @@ describeDb("Retry PR", () => {
     expect(tasks.keys).toEqual([]);
   });
 
-  test("Retry PR still records the intent when Render is unreachable, so the wake row carries it", async () => {
+  test("Retry PR still records the intent when the queue is unreachable, so the wake row carries it", async () => {
     const claimed = await failedPr("not_installed");
-    expect(await retryPr({ db: pg.db, tasks: () => Promise.reject(new Error("Render down")) }, claimed.turn, OWNER)).toEqual({ kind: "retrying" });
+    expect(await retryPr({ db: pg.db, tasks: () => Promise.reject(new Error("the queue is down")) }, claimed.turn, OWNER)).toEqual({ kind: "retrying" });
     expect((await readStream(pg.db, `job:${claimed.job}`)).filter((e) => e.type === "pr_retry.requested")).toHaveLength(1);
   });
 });

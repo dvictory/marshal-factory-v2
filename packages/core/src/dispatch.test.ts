@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { JobId } from "./ids";
-import { hintKick, kickKey, localWorkflowsRequested, RETRY, SCHEMA_WAIT_SHARE, schemaWaitMs, TASK_TIMEOUT_SECONDS, type TaskName, WAKE_REKICK_MS, wakeKick, watchHintKick } from "./dispatch";
+import { hintKick, kickKey, localFactoryRequested, RETRY, SCHEMA_WAIT_SHARE, schemaWaitMs, TASK_TIMEOUT_SECONDS, type TaskName, WAKE_REKICK_MS, wakeKick, watchHintKick } from "./dispatch";
 
 describe("wakeKick", () => {
   const job = JobId.parse("dashboard:j1");
@@ -28,11 +28,11 @@ describe("watchHintKick", () => {
 });
 
 test.each([
-  [{ RENDER_USE_LOCAL_DEV: "true" }, true],
-  [{ RENDER_USE_LOCAL_DEV: "true", RENDER: "true" }, false],
+  [{ FACTORY_LOCAL_DEV: "true" }, true],
+  [{ FACTORY_LOCAL_DEV: "true", FACTORY_ENV: "production" }, false],
   [{}, false],
 ])("local workflows are requested for %p: %p", (env, expected) => {
-  expect(localWorkflowsRequested(env)).toBe(expected);
+  expect(localFactoryRequested(env)).toBe(expected);
 });
 
 describe("schemaWaitMs", () => {

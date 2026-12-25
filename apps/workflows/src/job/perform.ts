@@ -71,7 +71,7 @@ export async function performJobStep(deps: JobDeps, p: JobProgress, step: Active
       return reads;
     }
     case "cancel_run": {
-      // The stop file must not wait on Render: a run that survives a failed cancel ends on its own once the driver stops.
+      // The stop file must not wait on the queue: a run that survives a failed cancel ends on its own once the driver stops.
       const cancelled = await deps.tasks.cancel(step.runId).catch((error: unknown) => `failed: ${classify(error).detail}`);
       deps.log("reactor cancelled a stopped turn's run", { job: p.job.id, turn: step.turn, runId: step.runId, cancelled });
       await deps.crash("after-cancel-run");

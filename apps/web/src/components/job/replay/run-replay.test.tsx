@@ -177,7 +177,7 @@ describe("the run replay", () => {
       at({ type: "workspace.prepared", payload: { path: "/workspace/acme-web", base_sha: "a".repeat(40), mode: "clone" } }),
       at({ type: "control.requested", payload: { control_id: "ctl-stop", kind: "stop", text: null, by: ME, reason: "owner", request_id: null } } as never, "job"),
     ]);
-    expect(text(outputOf(render(withSandbox))), "a stopped job is a failed one, whose sandbox the reactor keeps").toContain("Its Render sandbox is kept for 3 days.");
+    expect(text(outputOf(render(withSandbox))), "a stopped job is a failed one, whose sandbox the reactor keeps").toContain("Its sandbox is kept for 3 days.");
   });
 
   test("after Retry job, the pill and the retry card say the same wait: GitHub once the attempt dispatched a PR, the next attempt otherwise", () => {

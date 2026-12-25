@@ -29,7 +29,7 @@ export async function smokeCommand(db: Db, tasks: TaskStarter, input: z.output<t
 
 /**
  * The reactor starts runCommand with no ops, so the crash point rides on a run started under the same key just before the
- * intent's kick: Render returns that run to the reactor's dispatch.
+ * intent's kick: the queue returns that run to the reactor's dispatch.
  */
 function startsFirst(tasks: TaskStarter, command: RunCommandInput, spec: string): TaskStarter {
   let first: Promise<unknown> | undefined;

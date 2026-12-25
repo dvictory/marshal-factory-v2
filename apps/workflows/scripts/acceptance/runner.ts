@@ -83,7 +83,7 @@ export async function run(name: string, scenario: Scenario, ports: Ports, opts: 
   };
 
   const faultsOrFail = () => {
-    if (!ports.faults) throw new StepFailed("this step reaches Render directly, and only a live run builds that client");
+    if (!ports.faults) throw new StepFailed("this step reaches the host directly, and only a live run builds that client");
     return ports.faults;
   };
 

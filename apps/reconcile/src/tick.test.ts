@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import { tick } from "./tick";
 
-describeDb("the reconcile cron on Postgres", () => {
+describeDb("the reconcile timer on Postgres", () => {
   let database: TestDatabase;
   let pg: Database;
   let starts: { task: string; args: unknown[]; key: string }[];

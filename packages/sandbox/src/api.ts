@@ -1,4 +1,28 @@
-import type { SandboxCreateInput, SandboxSnapshotCreateInput, SandboxSnapshotDeleteInput, SandboxSnapshotGetInput } from "@renderinc/sdk";
+export type SandboxPolicyInput = { type: "allow-all" } | { type: "deny-all" } | { type: "allow-list"; rules: { domain: string }[] };
+
+export interface SandboxCreateInput {
+  /** Absent: the base image. */
+  snapshotId?: string;
+  name: string;
+  sandboxGroupId: string;
+  networkPolicy: SandboxPolicyInput;
+  env?: Record<string, string>;
+  idleTimeoutSeconds?: number;
+  timeoutSeconds?: number;
+}
+
+export interface SandboxSnapshotCreateInput {
+  sandboxId: string;
+  kind: "filesystem";
+  name: string;
+  /** 0 keeps the snapshot until it is deleted. */
+  ttlSeconds: number;
+}
+
+export interface SandboxSnapshotRef {
+  sandboxGroupId: string;
+  snapshotId: string;
+}
 
 export const SANDBOX_STATUSES = ["creating", "running", "suspending", "suspended", "resuming", "errored", "terminated"] as const;
 export type SandboxStatus = (typeof SANDBOX_STATUSES)[number];
@@ -14,9 +38,9 @@ export interface SandboxApi {
   listGroups(input: { limit?: number }): Promise<unknown>;
   snapshots: {
     create(input: SandboxSnapshotCreateInput): Promise<unknown>;
-    get(input: SandboxSnapshotGetInput): Promise<unknown>;
-    /** Render answers 204 for a snapshot already deleted or expired; sandboxes created from it keep running. */
-    delete(input: SandboxSnapshotDeleteInput): Promise<void>;
+    get(input: SandboxSnapshotRef): Promise<unknown>;
+    /** Resolves for a snapshot already deleted or expired; sandboxes created from it keep running. */
+    delete(input: SandboxSnapshotRef): Promise<void>;
   };
 }
 
@@ -25,7 +49,7 @@ export function statusOf(error: unknown): number | undefined {
   return typeof error.statusCode === "number" ? error.statusCode : undefined;
 }
 
-/** The SDK answers an exec on a terminated sandbox with a 409 SandboxEndedError, not a 404. */
+/** A backend may answer an exec on a sandbox that ended with an error that names its status, not a 404. */
 export function hasEnded(error: unknown): boolean {
   const status = statusOf(error);
   if (status === 404 || status === 410) return true;

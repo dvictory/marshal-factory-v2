@@ -1,0 +1,25 @@
+[Unit]
+Description=Marshal Factory sandbox egress gateway
+After=network-online.target incus.service
+Wants=network-online.target
+
+[Service]
+User=factory
+Group=factory
+WorkingDirectory=/opt/marshal-factory
+Environment=NODE_ENV=production FACTORY_ENV=production
+# Not factory.env: this service faces the sandboxes, so it holds neither the database URL nor the encryption key.
+EnvironmentFile=/etc/marshal-factory/incus.env
+ExecStart=/usr/local/bin/bun apps/workflows/src/egress-gateway.ts
+Restart=always
+RestartSec=2
+
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

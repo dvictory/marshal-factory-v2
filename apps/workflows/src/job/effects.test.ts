@@ -14,6 +14,8 @@ import { EFFECTS } from "./effects";
 import { observePr } from "./observe";
 import { sourceLinks } from "../sources/links";
 
+const BASE_MOVED = "Base branch was modified. Review and try the merge again.";
+
 const OWNER = { actor: actorOf("owner"), role: "owner" } as const;
 
 const HEAD = "d".repeat(40);
@@ -106,7 +108,7 @@ describeDb("the merge, revert and comment effects", () => {
 
     const gets: number[] = [];
     const counted = { ...deps, log: (msg: string, fields?: Record<string, unknown>) => void (msg === "github.reads" && gets.push(fields?.gets as number)) };
-    expect(await advanceJob(counted, { job: c.job }), "Render's retry of the same run performs the same attempt again, then watches main").toMatchObject({ waiting: "watch" });
+    expect(await advanceJob(counted, { job: c.job }), "the queue's retry of the same run performs the same attempt again, then watches main").toMatchObject({ waiting: "watch" });
     expect(Math.max(...gets), "the replay run stays within 8 GETs").toBeLessThanOrEqual(8);
     expect(puts(github), "the replay finds our merge and sends no second PUT").toHaveLength(1);
     expect((await jobFacts(c, "merge.recorded")).map((e) => e.payload)).toEqual([
@@ -364,6 +366,42 @@ describeDb("the merge, revert and comment effects", () => {
     expect(puts(github), "a refused auto merge sends no PUT").toHaveLength(0);
     expect(await EFFECTS.merge_pr(ctx, merge("owner"))).toEqual({ kind: "merged", mergeSha: github.merges[0]?.sha ?? "", method: "squash" });
     expect(github.merges[0]?.message).toBe(`Merged by Marshal Factory at ${HEAD.slice(0, 7)} on the owner's approval; no CI ran on this repo.`);
+  });
+
+  test("a merge GitHub refuses because another merge just moved main is tried again, and merges", async () => {
+    const { c, github, deps } = await withGreenPr();
+    let ahead = 0;
+    const at = { ...deps, clock: () => new Date(Date.now() + ahead) };
+    await advanceJob(at, { job: c.job });
+    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "approve_merge", headSha: HEAD, requestId: randomUUID() })).toMatchObject({ ok: true });
+    github.mergeRefusal = BASE_MOVED;
+    expect(await advanceJob(at, { job: c.job })).toMatchObject({ waiting: "effect" });
+    expect(github.merges).toHaveLength(0);
+    expect((await jobFacts(c, "effect.failed")).map((e) => e.payload)).toMatchObject([{ attempt: 1, error: BASE_MOVED, next_at: expect.any(String) }]);
+    expect((await jobFacts(c, "merge.decided")).flatMap((e) => (e.payload as { reasons: string[] }).reasons).filter((r) => r.includes("refused"))).toEqual([]);
+
+    github.mergeRefusal = null;
+    ahead = 60_000;
+    await advanceJob(at, { job: c.job });
+    await advanceJob(at, { job: c.job });
+    expect((await jobFacts(c, "merge.recorded")).map((e) => e.payload)).toMatchObject([{ via: "factory", sha: github.merges[0]?.sha }]);
+    expect(puts(github)).toHaveLength(2);
+  });
+
+  test("a revert whose merge loses the same race is tried again, and merges", async () => {
+    const { c, github, deps, mergeSha } = await mergedByOwner();
+    let ahead = 0;
+    const at = { ...deps, clock: () => new Date(Date.now() + ahead) };
+    redMain(github, mergeSha);
+    github.mergeRefusal = BASE_MOVED;
+    for (let run = 0; run < 3 && (await jobFacts(c, "effect.failed")).length === 0; run++) await advanceJob(at, { job: c.job });
+    expect((await jobFacts(c, "effect.failed")).map((e) => e.payload)).toMatchObject([{ error: BASE_MOVED }]);
+    expect(await watchEnds(c)).toEqual([]);
+    github.mergeRefusal = null;
+    ahead = 60_000;
+    for (let run = 0; run < 3 && (await watchEnds(c)).length === 0; run++) await advanceJob(at, { job: c.job });
+    expect(await watchEnds(c)).toMatchObject([{ state: "reverted" }]);
+    expect(github.merges).toHaveLength(2);
   });
 
   test("a 405 hands GitHub's message over verbatim, and a moved head is head_moved", async () => {

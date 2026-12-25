@@ -58,7 +58,7 @@ const TOKEN_FOUND_EXIT = 3;
 const q = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 
 /**
- * No ready base snapshot Render still has. Reconcile builds the base first, so a build that hits this releases its row
+ * No ready base snapshot the sandbox host still has. Reconcile builds the base first, so a build that hits this releases its row
  * instead of failing it, and does not count toward the key's failures.
  */
 class NoReadyBase extends Refused {
@@ -202,7 +202,7 @@ async function scanForTokens(deps: Pick<WarmBuildDeps, "sandboxes" | "driver" | 
   if (scan.exitCode !== 0) throw new Error(`the scan for the clone token exited ${scan.exitCode}: ${scan.stderr.trim().slice(-500)}`);
 }
 
-/** Deletes retired snapshots on Render and records each delete; one Render refuses stays for reconcile to retry. */
+/** Deletes retired snapshots on the sandbox host and records each delete; one it refuses stays for reconcile to retry. */
 export async function deleteWarmSnapshots(deps: { db: Db; sandboxes: Pick<SandboxClient, "deleteSnapshot">; log: WarmBuildDeps["log"] }, retired: readonly UndeletedWarmSnapshot[]): Promise<number> {
   const deleted: UndeletedWarmSnapshot["id"][] = [];
   for (const row of retired) {
@@ -227,7 +227,7 @@ export type WarmStart = "ready" | "building" | "exhausted" | "no_base" | "starte
 
 /**
  * Starts a build when main's current warm key has no ready or building row and fewer than three failures in a row; a
- * repeated call in the same hour reuses the key, so Render returns the run already started.
+ * repeated call in the same hour reuses the key, so the queue returns the run already started.
  */
 export async function ensureWarmBuild(deps: WarmStartDeps, target: WarmTarget, at: Date): Promise<WarmStart> {
   const { provisionHash, groupId } = await deps.baseTarget();

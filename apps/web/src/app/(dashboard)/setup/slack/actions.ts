@@ -89,7 +89,7 @@ export async function saveSlack(_previous: SlackFormState, form: FormData): Prom
   } catch (error) {
     console.error(JSON.stringify({ level: "warn", component: "web", msg: "connectSlack did not start", error: String(error) }));
     // No check is running, so the connection must not read Checking until a check that never comes. A late start still wins: its result patches the same save.
-    await patchSourceConnection(database, "slack", updatedAt, { state: "failed", detail: "The check did not start: Render could not be reached. Save again in a minute." });
+    await patchSourceConnection(database, "slack", updatedAt, { state: "failed", detail: "The check did not start: the task queue could not be reached. Save again in a minute." });
     revalidatePath(SLACK_SETUP_PATH);
     return { kind: "not_started" };
   }

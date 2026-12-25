@@ -97,7 +97,7 @@ describeDb("POST /api/github/webhook", () => {
     const burst = deps({ clock: () => new Date(now.getTime() + 2_000) });
     await handleGitHubWebhook(webhookRequest(SECRET, "check_run", checkCompleted), burst.d);
     await burst.settled();
-    expect(burst.tasks.keys, "another delivery in the same bucket repeats the key, so Render returns the first run").toContain(tasks.keys[0]!);
+    expect(burst.tasks.keys, "another delivery in the same bucket repeats the key, so the queue returns the first run").toContain(tasks.keys[0]!);
   });
 
   test("no stored secret is 503, and a body past the cap is 413 before anything is read", async () => {

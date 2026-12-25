@@ -7,6 +7,7 @@ export * from "./commands";
 export * from "./connect-login";
 export * from "./controls";
 export * from "./cursor";
+export * from "./deployment";
 export * from "./dispatch";
 export * from "./evidence";
 export * from "./globs";

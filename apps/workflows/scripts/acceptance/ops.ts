@@ -1,5 +1,6 @@
 import { JobId, Stage, TurnKind, TurnOutcome } from "@factory/core";
-import { Render } from "@renderinc/sdk";
+import { type Db, enqueueTask, loadTaskRun, type TaskRunRow } from "@factory/db";
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { AnswerInput, ControlOpsInput, JobStateInput } from "../../src/ops/question";
 import type { SmokeInput } from "../../src/ops/smoke";
@@ -67,7 +68,7 @@ export type CommandView = OpsOutput<"smokeCommand">;
 export type TakeoverView = OpsOutput<"smokeTakeover">;
 export type TurnView = JobView["turns"][number];
 
-export type RunTask = (task: string, args: unknown[]) => Promise<{ status: string; results?: unknown; error?: string }>;
+export type RunTask = (task: string, args: unknown[]) => Promise<Pick<TaskRunRow, "state" | "result" | "error">>;
 
 export interface Ops {
   run<T extends OpsTask>(task: T, ...args: OpsInputs[T]): Promise<OpsOutput<T>>;
@@ -84,21 +85,27 @@ export class OpsError extends Error {
   }
 }
 
-const SUCCEEDED: ReadonlySet<string> = new Set(["succeeded", "completed"]);
-
-export function opsClient(runTask: RunTask, slug: string): Ops {
+export function opsClient(runTask: RunTask): Ops {
   return {
     async run(task, ...args) {
-      const run = await runTask(`${slug}/${task}`, args);
-      if (!SUCCEEDED.has(run.status)) throw new OpsError(task, run.status, run.error ?? "no error reported");
-      const value = Array.isArray(run.results) ? run.results[0] : run.results;
-      const parsed = OPS[task].safeParse(value);
+      const run = await runTask(task, args);
+      if (run.state !== "succeeded") throw new OpsError(task, run.state, run.error ?? "no error reported");
+      const parsed = OPS[task].safeParse(run.result);
       if (!parsed.success) throw new OpsError(task, "malformed", z.prettifyError(parsed.error));
       return parsed.data as OpsOutput<typeof task>;
     },
   };
 }
 
-export const renderWorkflows = ({ token, localDevUrl }: { token: string; localDevUrl?: string }) => new Render(localDevUrl ? { token, useLocalDev: true, localDevUrl } : { token, useLocalDev: false }).workflows;
+const POLL_MS = 500;
 
-export const renderRunTask = (workflows: ReturnType<typeof renderWorkflows>): RunTask => (task, args) => workflows.runTask(task, args);
+/** Queues the task and waits for the worker to end its run. */
+export const queuedRunTask = (db: Db, pollMs = POLL_MS): RunTask => async (task, args) => {
+  const { runId } = await enqueueTask(db, task, args, null);
+  for (;;) {
+    const run = await loadTaskRun(db, runId);
+    if (!run) throw new Error(`run ${runId} of ${task} is gone`);
+    if (run.state !== "pending" && run.state !== "running") return run;
+    await sleep(pollMs);
+  }
+};

@@ -334,6 +334,18 @@ describeDb("the LLM proxy", () => {
       expect(upstream.seen).toEqual([]);
     });
 
+    test("without a server key every request, the probe included, is refused with a status the CLI does not retry", async () => {
+      const upstream = fakeAnthropic();
+      const turn = await runningTurn();
+      for (const request of [new Request("https://factory.test/api/llm/api/hello", { method: "HEAD" }), message(llmTurnToken(key, turn))]) {
+        const response = await handleLlm(request, deps(upstream, { anthropicKey: null }));
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ error: { type: "permission_error", message: expect.stringContaining("Claude Code is not connected") } });
+      }
+      expect(upstream.seen).toEqual([]);
+      expect(await callsOf(turn)).toEqual([]);
+    });
+
     test("an unknown beta, an unpriced model, an MCP server field, and a body over the cap are refused before Anthropic", async () => {
       const turn = await runningTurn();
       const token = llmTurnToken(key, turn);

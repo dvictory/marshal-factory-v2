@@ -124,7 +124,7 @@ try {
   const memberStep = await (await section(member, "Reconcile")).locator('[data-step="sweep"]').innerText();
   expect(memberStep.includes("DrizzleQueryError") && !memberStep.includes("Failed query"), "a member sees the failed step's kind but not its message", { row: memberStep });
   expect((await level(member, "Reconcile")) === "warn", "a step's first failure warns", { reasons: await reasons(member, "Reconcile") });
-  expect((await level(member, "Sandboxes")) === "warn" && (await reasons(member, "Sandboxes")).includes("not in the Render workspace"), "a missing group warns instead of reading as ok", { reasons: await reasons(member, "Sandboxes") });
+  expect((await level(member, "Sandboxes")) === "warn" && (await reasons(member, "Sandboxes")).includes("not on the sandbox host"), "a missing group warns instead of reading as ok", { reasons: await reasons(member, "Sandboxes") });
 
   const skippedAfter = new Date(later.getTime() + 60_000);
   const firstFailure = new Date(later.getTime() - 10 * 60_000);

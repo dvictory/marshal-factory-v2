@@ -57,7 +57,7 @@ describeDb("syncRepo", () => {
     await seedRepo(pg.db, repo);
     expect(await syncRepo(deps, { repo })).toEqual({ read: "ok", mainSha: main, recorded: true, warm: "started", onboarding: null });
     expect(await syncRepo(deps, { repo })).toEqual({ read: "ok", mainSha: main, recorded: true, warm: "started", onboarding: null });
-    expect(new Set(starts.map((s) => s.key)).size, "a retry starts the same build key, which Render answers with the first run").toBe(1);
+    expect(new Set(starts.map((s) => s.key)).size, "a retry starts the same build key, which the queue answers with the first run").toBe(1);
     expect(await loadRepoRecipe(pg.db, repo)).toEqual({ repo, mainSha: main, readAt: now, error: null, recipe: { hash: recipeHashOf(recipe), recipe } });
     expect(await pg.db.select().from(schema.recipes)).toHaveLength(1);
     expect(github.writes(), "a read writes nothing to GitHub").toEqual([]);

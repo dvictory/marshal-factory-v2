@@ -324,7 +324,7 @@ describeDb("runChecks against Postgres, a local sandbox and a git server", () =>
   );
 
   test(
-    "a fetch that fails throws on an attempt Render will retry and records why on the last; the sandbox goes both times",
+    "a fetch that fails throws on an attempt the queue will retry and records why on the last; the sandbox goes both times",
     async () => {
       const ref = await pinned("mixed");
       const refused: WorkspaceSource = { mode: "clone", access: async () => ({ kind: "granted" }), mint: async () => ({ ...(await mint()), token: "ghs_wrong" }) };

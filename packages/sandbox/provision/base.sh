@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Provisions the factory's base sandbox snapshot on Render's default image. Its sha256 identifies the build,
+# Provisions the factory's base sandbox snapshot on the image build-incus-image.sh makes. Its sha256 identifies the build,
 # so any edit here, a pin bump included, builds a new snapshot.
 set -euo pipefail
 
-BUN_VERSION=1.4.5
-CLAUDE_AGENT_ACP_VERSION=0.110.1
-ACP_SDK_VERSION=2.9.1
+BUN_VERSION=1.5.0
+CLAUDE_AGENT_ACP_VERSION=0.119.2
+ACP_SDK_VERSION=2.15.0
 CODEX_ACP_VERSION=2.12.1
 GROK_VERSION=1.0.92
 GROK_SHA256=add4d201dbf2c0bd6077a36feb55a76939de30bae48dbb06f16b2307d38ceacb
@@ -23,6 +23,20 @@ AGENT_BROWSER_VERSION=0.45.1
 BROWSER_PACKAGES=(libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libdbus-1-3 libxkbcommon0 libxcomposite1 libxdamage1
 	libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 libatspi2.0-0 libx11-6 libxcb1 libxext6
 	unzip fonts-liberation fonts-noto-color-emoji fonts-wqy-zenhei)
+# Docker runs only in a virtual machine: a container sandbox may not start containers of its own.
+DOCKER_VERSION=29.10.2
+DOCKER_COMPOSE_VERSION=5.8.1
+DOCKER_URL=https://download.docker.com/linux/debian/dists/bookworm/pool/stable/amd64
+DOCKER_DEBS=(
+	"containerd.io_2.4.3-1 c33a2fcf3d6bab55bf49567d0455dd463b8a0058eea71f45590261c03e0f1a14"
+	"docker-ce_$DOCKER_VERSION-1 925975d8da0200d614bef652c25d72a4734077be4e24a28acceccc9c8c8776d8"
+	"docker-ce-cli_$DOCKER_VERSION-1 a6e5b68281f6410909cb248cfd11d934a4824f2aa69763b32c580c7a6c12f16a"
+	"docker-ce-rootless-extras_$DOCKER_VERSION-1 18d522e7f9ca11cdf539fdc7fca1b689f3aeb1c2ccfce59e69f62fbe0ae5d2d3"
+	"docker-buildx-plugin_0.39.1-1 b49243d2b4ee56176c298c65a6766ce472a2186bc0c10ab9a5fb80e85f39b87c"
+	"docker-compose-plugin_$DOCKER_COMPOSE_VERSION-1 cfb1c14e163b075f772f47c612ce703e8fc7d5db0bd827e1920ce35646f9b1a4"
+)
+# The driver stops these units by name when a turn or a command ends (packages/driver/src/bin/containers.ts).
+DOCKER_UNIT=factory-docker
 PSTACK_VERSION=0.9.188
 PSTACK_SHA=843f044e93e711ab78a4dbbf617570ca0873f676
 PSTACK_REPO=https://github.com/michael-denyer/pstack-claude.git
@@ -47,6 +61,9 @@ WORKSPACE_DIR=/workspace
 AGENT_TASKS=4096
 AGENT_FILE_BYTES=1073741824
 AGENT_OPEN_FILES=8192
+# Incus slows a container down from 90% of its memory limit, and without swap a process there stalls instead of dying.
+# earlyoom ends the largest one before that: SIGTERM below 15% free, SIGKILL below 11%.
+MEMORY_GUARD_ARGS="-r 0 -m 15,11 -s 100,100"
 # .codex holds an installation_id that every job would share.
 AGENT_HOME_STATE=(.codex .grok .cursor .config/cursor .cache/cursor-compile-cache .agent-browser)
 
@@ -59,6 +76,16 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # runuser keeps root's cwd, and node refuses to start where it can't read the nearest package.json.
 as_runner() { (cd "$WORKSPACE_DIR" && runuser -u "$RUNNER" -- "$@"); }
 npm_quiet() { npm --no-fund --no-audit --no-update-notifier --loglevel=error "$@"; }
+
+# Some connections to a CDN crawl while others made at the same moment are fast. So a slow one is dropped, and a new one
+# goes on from the same byte. The last try takes any speed, for a host whose own link is slow.
+download() {
+	local floor
+	for floor in 300000 300000 300000 300000 300000 1; do
+		curl -fsSL --proto =https --continue-at - --speed-limit "$floor" --speed-time 8 -o "$1" "$2" && return
+	done
+	return 1
+}
 
 check_sha256() {
 	local got
@@ -115,6 +142,64 @@ install_pstack() {
 	rm -rf "$staging"
 }
 
+in_virtual_machine() { ! systemd-detect-virt --quiet --container; }
+
+install_docker() {
+	local staging deb name want
+	staging=$(mktemp -d)
+	for deb in "${DOCKER_DEBS[@]}"; do
+		name=${deb% *}
+		log "download $name"
+		download "$staging/$name.deb" "$DOCKER_URL/$name~debian.12~bookworm_amd64.deb" &
+	done
+	wait
+	for deb in "${DOCKER_DEBS[@]}"; do
+		read -r name want <<<"$deb"
+		check_sha256 "$staging/$name.deb" "$want" || fail "refusing $name"
+	done
+	# The packages bring a daemon that runs as root, which nothing here may use.
+	systemctl mask --quiet docker.service docker.socket containerd.service
+	chmod 0755 "$staging"
+	apt-get install -y -qq --no-install-recommends uidmap slirp4netns "$staging"/*.deb >&2
+	rm -rf "$staging"
+	write_docker_units
+	systemctl daemon-reload
+	systemctl enable --quiet --now "$DOCKER_UNIT.socket"
+}
+
+# The daemon runs as the agent's user and starts when something first opens /run/docker.sock, where every client looks. A
+# container's processes run as other uids, so the unit's cgroup is what ends them. The agent has no systemd session, whose
+# cgroup driver Docker would otherwise expect, so a container's own memory and CPU limits do nothing.
+write_docker_units() {
+	cat >"/etc/systemd/system/$DOCKER_UNIT.socket" <<UNIT
+[Socket]
+ListenStream=/run/docker.sock
+SocketUser=$RUNNER
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
+UNIT
+	cat >"/etc/systemd/system/$DOCKER_UNIT.service" <<UNIT
+[Unit]
+Requires=$DOCKER_UNIT.socket
+After=$DOCKER_UNIT.socket
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=all
+User=$RUNNER
+RuntimeDirectory=$DOCKER_UNIT
+Environment=XDG_RUNTIME_DIR=/run/$DOCKER_UNIT
+# Older Testcontainers releases speak an API version that Docker 29 refuses by default.
+Environment=DOCKER_MIN_API_VERSION=1.24
+ExecStart=/usr/bin/dockerd-rootless.sh -H fd:// --exec-opt native.cgroupdriver=cgroupfs
+TasksMax=$AGENT_TASKS
+TimeoutStopSec=5
+UNIT
+}
+
 runner_home() { getent passwd "$RUNNER" | cut -d: -f6; }
 
 # Codex, Grok and Cursor all discover skills in ~/.agents/skills.
@@ -130,12 +215,22 @@ link_agent_skills() {
 	chmod 0755 "$(dirname "$skills")" "$skills"
 }
 
+# Holds the sha256 of the script that finished here, so an image that already ran this version is not provisioned twice.
+INSTALLED=$FACTORY_DIR/installed
+own_sha256() { sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1; }
+already_installed() { [ "$(cat "$INSTALLED" 2>/dev/null)" = "$(own_sha256)" ]; }
+
 home_dirs() { printf '%s\n' /root "$(runner_home)"; }
 
 install() {
 	[ "$(id -u)" = 0 ] || fail "install must run as root"
+	if already_installed; then
+		log "this version is already installed"
+		return
+	fi
+	rm -f "$INSTALLED"
 	have node || fail "node is missing from the base image"
-	local -a packages=("${BROWSER_PACKAGES[@]}")
+	local -a packages=(earlyoom "${BROWSER_PACKAGES[@]}")
 	have git || packages+=(ca-certificates git)
 	have curl || packages+=(ca-certificates curl)
 	log "apt-get install ${packages[*]}"
@@ -146,8 +241,12 @@ install() {
 	done
 	apt-get update -qq >&2
 	apt-get install -y -qq --no-install-recommends "${packages[@]}" >&2
+	id -u "$RUNNER" >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash "$RUNNER"
+	if in_virtual_machine; then install_docker; fi
 	apt-get clean
 	rm -rf /var/lib/apt/lists/*
+	echo "EARLYOOM_ARGS=\"$MEMORY_GUARD_ARGS\"" >/etc/default/earlyoom
+	systemctl restart earlyoom
 
 	mkdir -p "$FACTORY_DIR"
 	write_manifest
@@ -167,7 +266,7 @@ install() {
 	local tarball
 	tarball=$(mktemp)
 	log "download $CURSOR_AGENT_URL"
-	curl -fsSL --proto =https -o "$tarball" "$CURSOR_AGENT_URL"
+	download "$tarball" "$CURSOR_AGENT_URL"
 	unpack_cursor "$tarball" "$CURSOR_AGENT_SHA256" "$CURSOR_AGENT_DIR"
 	rm -f "$tarball"
 	chown -R root:root "$CURSOR_AGENT_DIR"
@@ -177,7 +276,7 @@ install() {
 	local zip
 	zip=$(mktemp)
 	log "download $CHROME_HEADLESS_SHELL_URL"
-	curl -fsSL --proto =https -o "$zip" "$CHROME_HEADLESS_SHELL_URL"
+	download "$zip" "$CHROME_HEADLESS_SHELL_URL"
 	unpack_chrome "$zip" "$CHROME_HEADLESS_SHELL_SHA256" "$CHROME_HEADLESS_SHELL_DIR"
 	rm -f "$zip"
 	chown -R root:root "$CHROME_HEADLESS_SHELL_DIR"
@@ -186,13 +285,12 @@ install() {
 
 	install_pstack
 
-	id -u "$RUNNER" >/dev/null 2>&1 || useradd --create-home --user-group --shell /bin/bash "$RUNNER"
 	link_agent_skills
 	mkdir -p "$WORKSPACE_DIR"
 	chown "$RUNNER:$RUNNER" "$WORKSPACE_DIR"
 	chown -R root:root "$FACTORY_DIR"
 	chmod -R a+rX,go-w "$FACTORY_DIR"
-	# Render's base image ships files under /usr/local (e.g. bin/doppler) that the runner can write; root runs from there.
+	# An image may ship files under /usr/local that the runner can write; root runs from there.
 	chown -hR root:root /usr/local
 	chmod -R go-w /usr/local
 
@@ -200,6 +298,7 @@ install() {
 	for home in $(home_dirs); do
 		for state in "${AGENT_HOME_STATE[@]}"; do rm -rf "${home:?}/$state"; done
 	done
+	own_sha256 >"$INSTALLED"
 }
 
 runner_writable() { as_runner test -w "$1"; }
@@ -273,12 +372,34 @@ verify_no_agent_state() {
 	done
 }
 
+verify_memory_guard() {
+	systemctl is-active --quiet earlyoom || fail "earlyoom is not running"
+	[[ "$(pgrep -a earlyoom)" == *" $MEMORY_GUARD_ARGS" ]] || fail "earlyoom does not run with $MEMORY_GUARD_ARGS"
+}
+
+# Prints the version, and nothing in a container. It runs an image made here, since a verify may have no network.
+verify_docker() {
+	in_virtual_machine || return 0
+	local version compose image=factory-verify
+	version=$(as_runner docker version --format '{{.Server.Version}}') || fail "$RUNNER cannot reach Docker"
+	[ "$version" = "$DOCKER_VERSION" ] || fail "docker is $version, want $DOCKER_VERSION"
+	compose=$(as_runner docker compose version --short) || fail "$RUNNER cannot run docker compose"
+	[ "$compose" = "$DOCKER_COMPOSE_VERSION" ] || fail "docker compose is $compose, want $DOCKER_COMPOSE_VERSION"
+	tar -C /usr/libexec/docker -c docker-init | as_runner docker import - "$image" >/dev/null || fail "$RUNNER cannot make a Docker image"
+	as_runner docker run --rm "$image" /docker-init --version >&2 || fail "$RUNNER cannot run a Docker container"
+	# The daemon's state holds an id that every job would share.
+	systemctl stop "$DOCKER_UNIT.socket" "$DOCKER_UNIT.service"
+	rm -rf "$(runner_home)/.local/share/docker"
+	systemctl start "$DOCKER_UNIT.socket"
+	printf '%s' "$version"
+}
+
 verify() {
 	local missing="" tool
 	for tool in node npm git bun claude-agent-acp codex-acp codex agent grok chrome-headless-shell agent-browser runuser prlimit; do have "$tool" || missing="$missing $tool"; done
 	[ -z "$missing" ] || fail "missing tools:$missing"
 
-	local node_version bun_version git_version acp_version sdk_version codex_acp_version cursor_version grok_version chrome_version agent_browser_version pstack_version runner_uid probe_home
+	local node_version bun_version git_version acp_version sdk_version codex_acp_version cursor_version grok_version chrome_version agent_browser_version pstack_version docker_version runner_uid probe_home
 	node_version=$(node -p 'process.versions.node')
 	[ "${node_version%%.*}" -ge "$NODE_MAJOR_MIN" ] || fail "node $node_version is older than $NODE_MAJOR_MIN"
 	bun_version=$(bun --version)
@@ -308,21 +429,23 @@ verify() {
 	[ "$grok_version" = "$GROK_VERSION" ] || fail "grok is $grok_version, want $GROK_VERSION"
 	agent_browser_version=$(as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent-browser --version | awk '{ print $NF }') || fail "$RUNNER cannot run agent-browser"
 	[ "$agent_browser_version" = "$AGENT_BROWSER_VERSION" ] || fail "agent-browser is $agent_browser_version, want $AGENT_BROWSER_VERSION"
-	as_runner env HOME="$probe_home" TMPDIR="$probe_home" AGENT_BROWSER_EXECUTABLE_PATH="$CHROME_HEADLESS_SHELL" AGENT_BROWSER_NO_VERSION_CHECK=1 \
+	as_runner env HOME="$probe_home" TMPDIR="$probe_home" AGENT_BROWSER_EXECUTABLE_PATH="$CHROME_HEADLESS_SHELL" AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_ARGS=--no-sandbox \
 		agent-browser open 'data:text/html,<h1>ok</h1>' >&2 || fail "$RUNNER cannot open a page with agent-browser"
 	as_runner env HOME="$probe_home" TMPDIR="$probe_home" agent-browser close >&2 || fail "agent-browser did not close the browser"
 	pstack_version=$(verify_skills)
+	docker_version=$(verify_docker)
 	verify_discovery "$probe_home"
 	rm -rf "$probe_home"
 	as_runner node -e "require('$FACTORY_DIR/node_modules/@agentclientprotocol/sdk/package.json')" ||
 		fail "$RUNNER cannot read @agentclientprotocol/sdk"
 	verify_containment
+	verify_memory_guard
 	verify_limits
 	verify_no_agent_state
 
-	node -e 'const [node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, runnerUid] = process.argv.slice(1);
-console.log(JSON.stringify({ node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, runnerUid: Number(runnerUid) }));' \
-		"$node_version" "$bun_version" "$git_version" "$acp_version" "$sdk_version" "$codex_acp_version" "$cursor_version" "$grok_version" "$chrome_version" "$agent_browser_version" "$pstack_version" "$runner_uid"
+	node -e 'const [node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, docker, runnerUid] = process.argv.slice(1);
+console.log(JSON.stringify({ node, bun, git, claudeAgentAcp, acpSdk, codexAcp, cursorAgent, grok, chromeHeadlessShell, agentBrowser, pstack, docker: docker || null, runnerUid: Number(runnerUid) }));' \
+		"$node_version" "$bun_version" "$git_version" "$acp_version" "$sdk_version" "$codex_acp_version" "$cursor_version" "$grok_version" "$chrome_version" "$agent_browser_version" "$pstack_version" "$docker_version" "$runner_uid"
 }
 
 write_manifest() {
@@ -337,13 +460,13 @@ JSON
   "packages": {
     "": {
       "dependencies": {
-        "@agentclientprotocol/claude-agent-acp": "0.110.1",
+        "@agentclientprotocol/claude-agent-acp": "0.119.2",
         "@agentclientprotocol/codex-acp": "2.12.1",
-        "@agentclientprotocol/sdk": "2.9.1",
+        "@agentclientprotocol/sdk": "2.15.0",
         "@xai-official/grok": "1.0.92",
         "@xai-official/grok-linux-x64": "1.0.92",
         "agent-browser": "0.45.1",
-        "bun": "1.4.5"
+        "bun": "1.5.0"
       }
     },
     "node_modules/@agent-browser/cli-darwin-arm64": {
@@ -451,13 +574,13 @@ JSON
       ]
     },
     "node_modules/@agentclientprotocol/claude-agent-acp": {
-      "version": "0.110.1",
-      "resolved": "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.110.1.tgz",
-      "integrity": "sha512-zIPjFWEU4yit7NHSMFk3W8Coh05GP+S5YLMXZB+t4YF+oQMfxRS+WXWSKnUgWPMsS0BUQnEHTurAgHsgWBiHPQ==",
+      "version": "0.119.2",
+      "resolved": "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.119.2.tgz",
+      "integrity": "sha512-q8WvXvC+k6AbGw42kZhDe05TSTZ6PlADdm2OAblvc8RBarMNDTuv3ck0i1QEEAqTHgMkKqExh2tk/KzudGTz9g==",
       "license": "Apache-2.0",
       "dependencies": {
-        "@agentclientprotocol/sdk": "2.9.1",
-        "@anthropic-ai/claude-agent-sdk": "0.3.330",
+        "@agentclientprotocol/sdk": "2.15.0",
+        "@anthropic-ai/claude-agent-sdk": "0.3.355",
         "diff": "9.0.0",
         "zod": "4.6.7"
       },
@@ -486,7 +609,7 @@ JSON
         "codex-acp": "dist/index.js"
       }
     },
-    "node_modules/@agentclientprotocol/sdk": {
+    "node_modules/@agentclientprotocol/codex-acp/node_modules/@agentclientprotocol/sdk": {
       "version": "2.9.1",
       "resolved": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.9.1.tgz",
       "integrity": "sha512-8iJdxGa3SunLfzqLLb3RfQFmr4hnmWeAyeAK6MbkJiXJbrRlMRgKsVnDl/7Hu48yu/30gAlytNDzh5W77rv5SA==",
@@ -501,23 +624,38 @@ JSON
         }
       }
     },
+    "node_modules/@agentclientprotocol/sdk": {
+      "version": "2.15.0",
+      "resolved": "https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-2.15.0.tgz",
+      "integrity": "sha512-mB6TH8bRutv8sIO6/nfUzPbTGU+8wYgrK/YCl77CZppBw+LJngYIWVqho5W5ZdkUc7gApjw973HrRIAwfu6Cbg==",
+      "license": "Apache-2.0",
+      "peerDependencies": {
+        "@modelcontextprotocol/server": "^2.4.0",
+        "zod": "^3.25.76 || ^4.0.0"
+      },
+      "peerDependenciesMeta": {
+        "@modelcontextprotocol/server": {
+          "optional": true
+        }
+      }
+    },
     "node_modules/@anthropic-ai/claude-agent-sdk": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.330.tgz",
-      "integrity": "sha512-7om9Xus6tfkeCUCfzg6ilJuN6Z7okkEvJ0mx+ukXa/Id5U/6BGtPkOYni+3ebedwa3b9SVF7A05+ln+/9EoU/w==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.355.tgz",
+      "integrity": "sha512-17eq37sz6AMnrKjmIcFA840LZX6lUFTYk2NGNtoKPH9zwTeKXs7GkROWNV7lpC8ipIfGERQ/ZhNA8YwKsyfyxQ==",
       "license": "SEE LICENSE IN README.md",
       "engines": {
         "node": ">=18.14.0"
       },
       "optionalDependencies": {
-        "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.330",
-        "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.330",
-        "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.330",
-        "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.330",
-        "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.330",
-        "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.330",
-        "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.330",
-        "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.330"
+        "@anthropic-ai/claude-agent-sdk-darwin-arm64": "0.3.355",
+        "@anthropic-ai/claude-agent-sdk-darwin-x64": "0.3.355",
+        "@anthropic-ai/claude-agent-sdk-linux-arm64": "0.3.355",
+        "@anthropic-ai/claude-agent-sdk-linux-arm64-musl": "0.3.355",
+        "@anthropic-ai/claude-agent-sdk-linux-x64": "0.3.355",
+        "@anthropic-ai/claude-agent-sdk-linux-x64-musl": "0.3.355",
+        "@anthropic-ai/claude-agent-sdk-win32-arm64": "0.3.355",
+        "@anthropic-ai/claude-agent-sdk-win32-x64": "0.3.355"
       },
       "peerDependencies": {
         "@anthropic-ai/sdk": ">=0.93.0",
@@ -526,9 +664,9 @@ JSON
       }
     },
     "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.330.tgz",
-      "integrity": "sha512-J9nqvcfD2V90O5uoR8At66R51VYtSMKnxSmPc0S4A4F5oX1VbokcpJLXU1yVCOuTtzr/OIHjRr9nn2vKi/S6rQ==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/-/claude-agent-sdk-darwin-arm64-0.3.355.tgz",
+      "integrity": "sha512-QSh2J//lY2glxWW7OZrlDVuOgD1uoZkofdz8qsmFEMGHgyuJzR/ulPp9qngD43EotkRbdiPqywRLHqZmBvtGjA==",
       "cpu": [
         "arm64"
       ],
@@ -539,9 +677,9 @@ JSON
       ]
     },
     "node_modules/@anthropic-ai/claude-agent-sdk-darwin-x64": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.330.tgz",
-      "integrity": "sha512-woe+f9qeZYWML5fACibNyth0xMDf22riNRNDryIYuhdteh7IoWrK6zC31cC2MrZRoqDZcPVtfOLND79+iZbrLA==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/-/claude-agent-sdk-darwin-x64-0.3.355.tgz",
+      "integrity": "sha512-rqrXcJsK7VEICMDGyyafbJzHvpYgY/NQn6y1ZwOBLZiVZdZUyPHOMPCS/nTQCNrnLRvhukvHzfN5Fs09exhRrQ==",
       "cpu": [
         "x64"
       ],
@@ -552,9 +690,9 @@ JSON
       ]
     },
     "node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.330.tgz",
-      "integrity": "sha512-2Q+kfzaoTvJv1rsyu+iR4UHDZ3nxiOfdXISk+2ydQShU9DqXNlgQAt3BdJMh0Yx4MrxB66TMphVvVQeRslwwhA==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/-/claude-agent-sdk-linux-arm64-0.3.355.tgz",
+      "integrity": "sha512-jWqtzC2hGof1E0xSt5j8t0lpjmApx5vLRuRxDKcqvlb0cdoF8v25Zy6Cp4AAk8Y5USHQHj7VmbWOuso4vH6K/g==",
       "cpu": [
         "arm64"
       ],
@@ -568,9 +706,9 @@ JSON
       ]
     },
     "node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64-musl": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/-/claude-agent-sdk-linux-arm64-musl-0.3.330.tgz",
-      "integrity": "sha512-fXmuAEegw31v+kiBd51yn7RVhjs7Rz2lnhfx/+XJXqt5lyqR2v7Ul/U/9r1CQZKuIw8M3ms9jQqGpmKbgKndqQ==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/-/claude-agent-sdk-linux-arm64-musl-0.3.355.tgz",
+      "integrity": "sha512-eyYDmNf7OwC69d5aTMfvfPcO1dMSsvUflNZxHKmbK6oTLFCPc4j6UUxmt9hCVHbiu6Qnie76FVr+I3G5FuQs/A==",
       "cpu": [
         "arm64"
       ],
@@ -584,9 +722,9 @@ JSON
       ]
     },
     "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.330.tgz",
-      "integrity": "sha512-9w4uMdA3vNZXocwOUhivOGotXoRDxN/C/xPMkZMY9WPpKLAlj8upMZskNgPjQKlVRXhxPfNagcBijGPUH4WepA==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/-/claude-agent-sdk-linux-x64-0.3.355.tgz",
+      "integrity": "sha512-BAY9OFThLVV2U+m1PLFkYsOiifrV83pM5zBfANZ8GPKkTyyKGG0gOb1tJLhJvYdosL0AlkjwQ8zkmdLvk8YAEg==",
       "cpu": [
         "x64"
       ],
@@ -600,9 +738,9 @@ JSON
       ]
     },
     "node_modules/@anthropic-ai/claude-agent-sdk-linux-x64-musl": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/-/claude-agent-sdk-linux-x64-musl-0.3.330.tgz",
-      "integrity": "sha512-kooZMdp6tFwNFkDXbGoNTZMgFcPQfJVfG+gZ2qAdkk11S6MFts9ybHRLQmzUK3VrqlahH7T9fmI2mNfzYgOXkw==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/-/claude-agent-sdk-linux-x64-musl-0.3.355.tgz",
+      "integrity": "sha512-Gt0U5RE+ZZ2We3Iu8h2vUmU/vblFTwXMvJ5RqZ2zNS41HIb5ShAWli/85V0CIPV3nIz0QUQ+afbJNIPL2dCGnA==",
       "cpu": [
         "x64"
       ],
@@ -616,9 +754,9 @@ JSON
       ]
     },
     "node_modules/@anthropic-ai/claude-agent-sdk-win32-arm64": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.330.tgz",
-      "integrity": "sha512-6jscch7vk/XBSn7mm1i6zwTeiz05q98nKrQ3HdTavQEDGvXycMcB/QxIdMrs3vrdNEjWuoxwrL1qlT1lOyAWLg==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/-/claude-agent-sdk-win32-arm64-0.3.355.tgz",
+      "integrity": "sha512-EkXDRKLvsR9q+FtChqSSADFUsx9yjlWstl0Yq8e+7ZnzxemZ/GS+jjx1MG5rTHeyYAY4j/F61GTzoNYi4jNoiQ==",
       "cpu": [
         "arm64"
       ],
@@ -629,9 +767,9 @@ JSON
       ]
     },
     "node_modules/@anthropic-ai/claude-agent-sdk-win32-x64": {
-      "version": "0.3.330",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.330.tgz",
-      "integrity": "sha512-ooThWbUXlXKTDgj2VgWBXQ/6vSOTaAbBDWPvvCGNHi20haoSkw4uPX9gczkX+HJuVTslvvLiYIfe8zleVPzi7A==",
+      "version": "0.3.355",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/-/claude-agent-sdk-win32-x64-0.3.355.tgz",
+      "integrity": "sha512-RIW7S1ifY32aJZrgc3uDxj4PCCidfs7naI7x+EEMN/4FDnySTpqhi7UirKVYIc3ePND7o1oouZ1WwAAsynkR7w==",
       "cpu": [
         "x64"
       ],
@@ -642,15 +780,15 @@ JSON
       ]
     },
     "node_modules/@anthropic-ai/sdk": {
-      "version": "1.14.0",
-      "resolved": "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.14.0.tgz",
-      "integrity": "sha512-nADYXUd5fn9Zgw2nHi1iKyt/kb1UUt1cN3RbdxEI6XjTDTxbx4LLG4GnMrxWyS9GgXQllFOyAKSiFM3joDNK9A==",
+      "version": "1.25.0",
+      "resolved": "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.25.0.tgz",
+      "integrity": "sha512-+PBRxK7amKUKyBpP32pyTOZlStogmvBf36RBeBK5osjWmpCupq9Z6FrdN+UiIR6+KdwbCR6196UWH9YOJAiuQQ==",
       "license": "Apache-2.0",
       "peer": true,
       "dependencies": {
         "@opentelemetry/api": "^1.4.1",
         "json-schema-to-ts": "^3.1.1",
-        "standardwebhooks": "^1.0.0"
+        "standardwebhooks": ">=1.0.0 <1.4.0"
       },
       "bin": {
         "anthropic-ai-sdk": "bin/cli"
@@ -665,9 +803,9 @@ JSON
       }
     },
     "node_modules/@babel/runtime": {
-      "version": "7.29.15",
-      "resolved": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.15.tgz",
-      "integrity": "sha512-304gsbbGVmQc+cNGHzwHBlqepYdWLKj3VXCQBGt/EGcV7PUPfKI7kAUNW1FZEOCwlQiLvQjg1JEaAlRQ616h+Q==",
+      "version": "7.29.20",
+      "resolved": "https://registry.npmjs.org/@babel/runtime/-/runtime-7.29.20.tgz",
+      "integrity": "sha512-Q7uQeXR2XfuvErVZpkPQR71QDIuQ7jNCDgERD8JWLWyREcNj3MGHnt8DMstJPlCnwx5SwNcDsg7ZB/5GqcW+LQ==",
       "license": "MIT",
       "peer": true,
       "engines": {
@@ -675,13 +813,13 @@ JSON
       }
     },
     "node_modules/@hono/node-server": {
-      "version": "2.1.11",
-      "resolved": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.1.11.tgz",
-      "integrity": "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog==",
+      "version": "2.2.0",
+      "resolved": "https://registry.npmjs.org/@hono/node-server/-/node-server-2.2.0.tgz",
+      "integrity": "sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g==",
       "license": "MIT",
       "peer": true,
       "engines": {
-        "node": ">=20"
+        "node": ">=22.12.0"
       },
       "peerDependencies": {
         "hono": "^4 || ^5.0.0-0"
@@ -694,9 +832,9 @@ JSON
       "license": "ISC"
     },
     "node_modules/@modelcontextprotocol/sdk": {
-      "version": "1.32.2",
-      "resolved": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.2.tgz",
-      "integrity": "sha512-SWsVtH/0vULSQStoZ6xxH2K09Li8fXYTMC64ZeogCdpZ3XSi1eCPOByV1OpuJxuI3OcmHhosDWYyii07tpPsLw==",
+      "version": "1.32.3",
+      "resolved": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.3.tgz",
+      "integrity": "sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w==",
       "license": "MIT",
       "peer": true,
       "dependencies": {
@@ -867,9 +1005,9 @@ JSON
       }
     },
     "node_modules/@oven/bun-darwin-aarch64": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.5.tgz",
-      "integrity": "sha512-4MIFXHmctH2EhAxLXm2/qxNtv17dFtLJylvaOCsrgq6KSqHTs6eW5YSrJjRbJxYUJaR901fsN8JfZOa+CsWpWQ==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.5.0.tgz",
+      "integrity": "sha512-4TxAYZCfVYcbjWLSCJQHnSHy6MO+XcVeyntguKYiUZfuYsQAVb3M0urLb4e6GkUosL6r3hfbZUwvjKTiG3uNNQ==",
       "cpu": [
         "arm64"
       ],
@@ -880,9 +1018,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-darwin-x64": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-darwin-x64/-/bun-darwin-x64-1.4.5.tgz",
-      "integrity": "sha512-qkLPMGHZM9NI6CeHTWwVezzmlo6cC4Ta7yUAjYIWXS366qQcOlcp75t2uZyiuVRBMPS0h9qE0tCcvCHGaFqjJg==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-darwin-x64/-/bun-darwin-x64-1.5.0.tgz",
+      "integrity": "sha512-89GflEv5byPV6J6z+Zxu0l6HOxoNp69bY1gDezNp9Cxjb1Oy+ZHf8+9XrOfEdPxgAItKGsQBzaJTGtHdFYEJRg==",
       "cpu": [
         "x64"
       ],
@@ -893,9 +1031,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-freebsd-aarch64": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-freebsd-aarch64/-/bun-freebsd-aarch64-1.4.5.tgz",
-      "integrity": "sha512-limWGUkd7wNKh9X/KJa4RyPMTdZsI+sqs7KmAWc/zFllRe5BSlN71ZfAVSYDDJMUJUQUvDdAMywH5zYkYrfUzQ==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-freebsd-aarch64/-/bun-freebsd-aarch64-1.5.0.tgz",
+      "integrity": "sha512-ic5i+b1s1pyokBEPNf1YhywJVpRI+guyG1RB38dSNug7qYiOrkoBqu8BUPtKSy87kRr5r3/3450e5gStkO9+MQ==",
       "cpu": [
         "arm64"
       ],
@@ -906,9 +1044,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-freebsd-x64": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-freebsd-x64/-/bun-freebsd-x64-1.4.5.tgz",
-      "integrity": "sha512-LahCo0mJJzscE0PUKO8FXdFiOc2vqt9zhf35gSFAVemeCn88idDWpp/rhNcnEsHWMhf5GMXxGJA5D9deTmzW1g==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-freebsd-x64/-/bun-freebsd-x64-1.5.0.tgz",
+      "integrity": "sha512-DsjsiTu4jz3x/34+p95PE/KvK9+QA92aCna0ojzSzhFAudkFT1gGkUyAiL/WuZqLwOnT/CEZq3YHd18w01g0Mw==",
       "cpu": [
         "x64"
       ],
@@ -919,9 +1057,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-linux-aarch64": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-linux-aarch64/-/bun-linux-aarch64-1.4.5.tgz",
-      "integrity": "sha512-4BXmsSKnjOrlGWqZV4x/oWa7AVoR+B6lCXddMzOAXBIm3t50eslg9wb66gmtW1AamEQ1l1CDvmmruysEhqOWMg==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-linux-aarch64/-/bun-linux-aarch64-1.5.0.tgz",
+      "integrity": "sha512-2wuCl4uzDRyEcce91YcO/znzgCJPHNQ4tWp8tA24hreFW0jVlOwochNZ4ikPQ7rLFuh13ZpnWj766m3JcrVYhQ==",
       "cpu": [
         "arm64"
       ],
@@ -935,9 +1073,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-linux-aarch64-android": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-linux-aarch64-android/-/bun-linux-aarch64-android-1.4.5.tgz",
-      "integrity": "sha512-SI502JpXyu6em6y8E3F48GO3LwjYXSG3DWEOPhf9LXJWjjnPG9OwrWajtM91saa2vAixZ0ErlZa8UzNORcgcyQ==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-linux-aarch64-android/-/bun-linux-aarch64-android-1.5.0.tgz",
+      "integrity": "sha512-tnhkoNPprz7dD40k/1fr9r1Q0M22TxVM6dAveeiGUjN+BSPCAWz3rIpgxjKTdR2LOWWOfo7lght/jlIsj8THYg==",
       "cpu": [
         "arm64"
       ],
@@ -948,9 +1086,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-linux-aarch64-musl": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-linux-aarch64-musl/-/bun-linux-aarch64-musl-1.4.5.tgz",
-      "integrity": "sha512-XCNc+WvvMAdNNb+OWTogpy+N9wm62fkVeEVLb6how0RZhW5LPi6c7BlkeVCuWps7XjEl2saFpHFa20/1E+PAHg==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-linux-aarch64-musl/-/bun-linux-aarch64-musl-1.5.0.tgz",
+      "integrity": "sha512-uHMFw7IYa4SdOzGx2VOspHzhfnokhjDzijTBIXmLDLMlhruztINa8fPrglLXcO+NW72EczF1u/Uh6mFKs+tizQ==",
       "cpu": [
         "arm64"
       ],
@@ -964,9 +1102,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-linux-x64": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5.tgz",
-      "integrity": "sha512-IWX9BELoGHAUtMonkeSaNaZwXzRk+oDw6Mk+HBFXd3KHYIBNBsIGRupMZPcgNoDbJpLu6gAJjIoIVPZtt1aJ1g==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.5.0.tgz",
+      "integrity": "sha512-D42dKQKqEJGGJ7ECSHkF8BV2M/nTP6ZJPr1p1ph3LHo79R4WPicLRDewd9O7yLRnExExNmr033YebWE8INHAPg==",
       "cpu": [
         "x64"
       ],
@@ -980,9 +1118,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-linux-x64-android": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-linux-x64-android/-/bun-linux-x64-android-1.4.5.tgz",
-      "integrity": "sha512-81X3/qn9v18bHHIHfkGikQ/KztJTJpo6GMuqtwKm/jHMQy+Z8JpjIfxdaYocxeiRwgQhBXlby2HTKPvMyEjsOg==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-linux-x64-android/-/bun-linux-x64-android-1.5.0.tgz",
+      "integrity": "sha512-VY/6IIbeheSF+aGDB+8w/MOpnftmtOfKUKQUBmB87U6hK1YG5Cl9YGuAQIvEJlKy2i05rG8B8b3vDrfaf7Txiw==",
       "cpu": [
         "x64"
       ],
@@ -993,9 +1131,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-linux-x64-musl": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-linux-x64-musl/-/bun-linux-x64-musl-1.4.5.tgz",
-      "integrity": "sha512-10QoW/YfTgnURaGEaHpJCiXjLI2e5iTtfVDaA5JKcyUzaa1cq6cVUY9/Uq5XkYzvtRjHLRe9Oj/lTDIQcxy8HQ==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-linux-x64-musl/-/bun-linux-x64-musl-1.5.0.tgz",
+      "integrity": "sha512-GMoAjsyAqgmE/8oOvyzs836TnfCbdzm3lH1ydY8W3SfttCw8WyfgrN/NSGep9umWH9wNYsjxHNv/IBXpDgTarA==",
       "cpu": [
         "x64"
       ],
@@ -1009,9 +1147,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-windows-aarch64": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-windows-aarch64/-/bun-windows-aarch64-1.4.5.tgz",
-      "integrity": "sha512-MiPFZnBNDnBXgr1oONc5pizC4fOLjnIOfNkYdFEnWzLmoFTg86naZIG3SvS7d/GglpQSAnCKMAzSjI/TAckiRw==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-windows-aarch64/-/bun-windows-aarch64-1.5.0.tgz",
+      "integrity": "sha512-ggpDqzEelHMQ3oEQXE+oRcOozstKZdDe9UJVZMsvCzZSIVQXSHAfv36xOZfIk9tj2y2nm0wBaiJfCQxgInEQeg==",
       "cpu": [
         "arm64"
       ],
@@ -1022,9 +1160,9 @@ JSON
       ]
     },
     "node_modules/@oven/bun-windows-x64": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.4.5.tgz",
-      "integrity": "sha512-FNvply651vcE/GHgNWz6mZvhmkwBuu8Hw54oNzA+CQog+HW+542rXQmZqNHRkFxazD9L3xi+iTtvO3engAgJfw==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.5.0.tgz",
+      "integrity": "sha512-9iCXtcNoh0fpbjttB6ee1m2nAJ2RNQSWbL4gW9DYW5NQfn61Twx/y3E3Ht5vlyD5eN3DKd5DaNJjkhy/IZ3+Fg==",
       "cpu": [
         "x64"
       ],
@@ -1262,9 +1400,9 @@ JSON
       }
     },
     "node_modules/bun": {
-      "version": "1.4.5",
-      "resolved": "https://registry.npmjs.org/bun/-/bun-1.4.5.tgz",
-      "integrity": "sha512-SWOAncfhwiqIyaZ3uyuUD/6o8aWbG8QtU6SChlz4u6U/C89gTZafLDCmbUvyNjx+ccxLLHV+lSsWqE1OBN8bBw==",
+      "version": "1.5.0",
+      "resolved": "https://registry.npmjs.org/bun/-/bun-1.5.0.tgz",
+      "integrity": "sha512-fnjFwrqqG0tBFZJQAXa1ePCglq28xIWD/3dSw6yQgvmPhdlV5SCGUza6visx92X6PYy+4wiGOtRBlIwYjx3aGQ==",
       "cpu": [
         "arm64",
         "x64"
@@ -1283,18 +1421,18 @@ JSON
         "bunx": "bin/bunx.exe"
       },
       "optionalDependencies": {
-        "@oven/bun-darwin-aarch64": "1.4.5",
-        "@oven/bun-darwin-x64": "1.4.5",
-        "@oven/bun-freebsd-aarch64": "1.4.5",
-        "@oven/bun-freebsd-x64": "1.4.5",
-        "@oven/bun-linux-aarch64": "1.4.5",
-        "@oven/bun-linux-aarch64-android": "1.4.5",
-        "@oven/bun-linux-aarch64-musl": "1.4.5",
-        "@oven/bun-linux-x64": "1.4.5",
-        "@oven/bun-linux-x64-android": "1.4.5",
-        "@oven/bun-linux-x64-musl": "1.4.5",
-        "@oven/bun-windows-aarch64": "1.4.5",
-        "@oven/bun-windows-x64": "1.4.5"
+        "@oven/bun-darwin-aarch64": "1.5.0",
+        "@oven/bun-darwin-x64": "1.5.0",
+        "@oven/bun-freebsd-aarch64": "1.5.0",
+        "@oven/bun-freebsd-x64": "1.5.0",
+        "@oven/bun-linux-aarch64": "1.5.0",
+        "@oven/bun-linux-aarch64-android": "1.5.0",
+        "@oven/bun-linux-aarch64-musl": "1.5.0",
+        "@oven/bun-linux-x64": "1.5.0",
+        "@oven/bun-linux-x64-android": "1.5.0",
+        "@oven/bun-linux-x64-musl": "1.5.0",
+        "@oven/bun-windows-aarch64": "1.5.0",
+        "@oven/bun-windows-x64": "1.5.0"
       }
     },
     "node_modules/bundle-name": {
@@ -1660,9 +1798,9 @@ JSON
       }
     },
     "node_modules/express-rate-limit": {
-      "version": "8.7.5",
-      "resolved": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.5.tgz",
-      "integrity": "sha512-wi+v38cx2EqD0JnhE/e74o5tFqKWUOAPFJIgyEiqJ8v2MNpoOAA3kI2hXYOI+YM+HE5yqbdAlVxm2GqOIeYOgA==",
+      "version": "8.7.6",
+      "resolved": "https://registry.npmjs.org/express-rate-limit/-/express-rate-limit-8.7.6.tgz",
+      "integrity": "sha512-dJhOEVq65pkGdDvM1sw/w8FbZTC+zvbfK53sW/7wXLnIaNw6p9lD9R5jz87T1XAyOKrxU8ICDlibW9VvlZ9p4Q==",
       "license": "MIT",
       "peer": true,
       "dependencies": {
@@ -1855,9 +1993,9 @@ JSON
       }
     },
     "node_modules/hono": {
-      "version": "4.13.22",
-      "resolved": "https://registry.npmjs.org/hono/-/hono-4.13.22.tgz",
-      "integrity": "sha512-wncKd5/40Pj8grx0RZ2fgNIicFEmVFwIHT5UFLTnphR8I6AQWFf9c2JoM6ZJ9g8y4pMzg3sNlCVNe0m2Yclg0Q==",
+      "version": "4.13.28",
+      "resolved": "https://registry.npmjs.org/hono/-/hono-4.13.28.tgz",
+      "integrity": "sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==",
       "license": "MIT",
       "peer": true,
       "engines": {
@@ -1910,9 +2048,9 @@ JSON
       "peer": true
     },
     "node_modules/ip-address": {
-      "version": "10.7.6",
-      "resolved": "https://registry.npmjs.org/ip-address/-/ip-address-10.7.6.tgz",
-      "integrity": "sha512-00LYkM6byILa9eQIx6qoaXCM40xTLd56AZ4vyaPW3YTyb49VZYPo5xsiAq4tuQ54GH4R7gVdYScJ1B7B77PuTg==",
+      "version": "10.7.8",
+      "resolved": "https://registry.npmjs.org/ip-address/-/ip-address-10.7.8.tgz",
+      "integrity": "sha512-+8FnKCMojco38ZaIPeXH3tuGvPugGeu9qn3047/yst8m7wfd4B9H4rXTi9rD3hRTIQqYEj8EAea0MpBHR0m6Lg==",
       "license": "MIT",
       "peer": true,
       "engines": {
@@ -2003,9 +2141,9 @@ JSON
       "license": "ISC"
     },
     "node_modules/jose": {
-      "version": "6.2.18",
-      "resolved": "https://registry.npmjs.org/jose/-/jose-6.2.18.tgz",
-      "integrity": "sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==",
+      "version": "6.3.1",
+      "resolved": "https://registry.npmjs.org/jose/-/jose-6.3.1.tgz",
+      "integrity": "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==",
       "license": "MIT",
       "peer": true,
       "funding": {
@@ -2283,9 +2421,9 @@ JSON
       }
     },
     "node_modules/qs": {
-      "version": "6.17.1",
-      "resolved": "https://registry.npmjs.org/qs/-/qs-6.17.1.tgz",
-      "integrity": "sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==",
+      "version": "6.17.2",
+      "resolved": "https://registry.npmjs.org/qs/-/qs-6.17.2.tgz",
+      "integrity": "sha512-bvpC1/FAyCs9N4zOou5SfKHfyzEnDadNuspMmBKFU7enxU6Mx2DMtDhXavBs2G3SC1SpyDhJkOk5InIIMMEksw==",
       "license": "BSD-3-Clause",
       "peer": true,
       "dependencies": {

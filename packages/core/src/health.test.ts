@@ -5,6 +5,7 @@ const NOW = new Date("2026-12-08T12:00:00Z");
 const ago = (ms: number) => new Date(NOW.getTime() - ms);
 
 const HEALTHY: HealthReadings = {
+  ingress: "webhook",
   sources: [{ source: "github", last: { at: ago(60_000), event: "issues.labeled", verdict: "filing 7" }, lastDay: 4 }],
   hook: "here",
   connections: [{ provider: "codex", method: "api_key", updatedAt: ago(86_400_000), login: null }],
@@ -35,7 +36,7 @@ describe("healthOf", () => {
     expect(levels({ ...HEALTHY, tick: { at: ago(HEALTH.tickDeadMs), steps: [] } }).reconcile).toBe("warn");
     expect(healthOf({ ...HEALTHY, tick: { at: ago(3 * 3_600_000), steps: [] } }, NOW).reconcile).toEqual({
       level: "error",
-      reasons: ["Reconcile has not ticked for 180 minutes. Check the factory-reconcile Cron Job on Render."],
+      reasons: ["Reconcile has not ticked for 180 minutes. Check factory-reconcile.timer on the host."],
     });
   });
 
@@ -43,7 +44,7 @@ describe("healthOf", () => {
     const resting = { ...HEALTHY, cron: { at: ago(30_000) }, tick: { at: ago(10 * 60_000 + HEALTH.tickStaleMs), steps: [] } };
     expect(levels(resting).reconcile).toBe("ok");
     expect(healthOf({ ...resting, tick: { at: ago(10 * 60_000 + HEALTH.tickStaleMs + 60_000), steps: [] } }, NOW).reconcile).toEqual({ level: "warn", reasons: ["The last tick was 14 minutes ago."] });
-    expect(healthOf({ ...resting, cron: { at: ago(HEALTH.tickStaleMs + 60_000) } }, NOW).reconcile).toEqual({ level: "warn", reasons: ["The factory-reconcile Cron Job last ran 4 minutes ago."] });
+    expect(healthOf({ ...resting, cron: { at: ago(HEALTH.tickStaleMs + 60_000) } }, NOW).reconcile).toEqual({ level: "warn", reasons: ["factory-reconcile.timer last ran 4 minutes ago."] });
     expect(healthOf({ ...resting, cron: { at: ago(HEALTH.tickDeadMs + 60_000) } }, NOW).reconcile.level).toBe("error");
   });
 
@@ -57,7 +58,7 @@ describe("healthOf", () => {
 
   test("a step that runs every 10 minutes keeps its failure through the minutes it skips", () => {
     const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 12, minute));
-    const failed = { kind: "Error", error: "Render 500" };
+    const failed = { kind: "Error", error: "Incus 500" };
     const reconcileAt = (minute: number, steps: ReturnType<typeof tickSteps>) => healthOf({ ...HEALTHY, tick: { at: at(minute), steps }, sweep: { ...HEALTHY.sweep!, at: at(minute) } }, at(minute)).reconcile;
     const first = tickSteps({ sweep: failed }, [], at(0));
     const afterFirst = tickSteps({ sweep: "not_this_minute" }, first, at(5));
@@ -71,7 +72,7 @@ describe("healthOf", () => {
   test("an unreadable group limit warns, no limit is ok, and a malformed group id is an error", () => {
     const sandboxes = (group: SweepGroup) => healthOf({ ...HEALTHY, sweep: { at: ago(0), reading: { listed: 2, group, swept: {} } } }, NOW).sandboxes;
     expect(sandboxes({ state: "counted", inGroup: 2, limit: "none" }).level).toBe("ok");
-    expect(sandboxes({ state: "counted", inGroup: 2, limit: "unreadable" })).toEqual({ level: "warn", reasons: ["Render reported a limit for the group that the factory cannot read, so the count is not judged against it."] });
+    expect(sandboxes({ state: "counted", inGroup: 2, limit: "unreadable" })).toEqual({ level: "warn", reasons: ["The sandbox host reported a limit for the group that the factory cannot read, so the count is not judged against it."] });
     expect(sandboxes({ state: "invalid_id" }).level).toBe("error");
   });
 
@@ -83,8 +84,8 @@ describe("healthOf", () => {
 
   test("a group that is missing from the workspace or whose list failed warns instead of reading as ok", () => {
     const group = (state: "not_listed" | "list_failed") => healthOf({ ...HEALTHY, sweep: { at: ago(0), reading: { listed: 2, group: { state }, swept: {} } } }, NOW).sandboxes;
-    expect(group("not_listed")).toEqual({ level: "warn", reasons: ["The factory's sandbox group is not in the Render workspace, so its limit is unknown. Check RENDER_SANDBOX_GROUP_ID."] });
-    expect(group("list_failed")).toEqual({ level: "warn", reasons: ["Render's sandbox group list could not be read, so the group's count and limit are unknown."] });
+    expect(group("not_listed")).toEqual({ level: "warn", reasons: ["The factory's sandbox group is not on the sandbox host, so its limit is unknown. Check FACTORY_SANDBOX_GROUP_ID."] });
+    expect(group("list_failed")).toEqual({ level: "warn", reasons: ["The sandbox host did not answer, so the group's count and limit are unknown."] });
   });
 
   test("a count older than the sweep threshold says it may be out of date, on top of what the count itself says", () => {
@@ -120,9 +121,9 @@ describe("tickSteps", () => {
   const at = (minute: number) => new Date(Date.UTC(2026, 11, 8, 12, minute));
 
   test("reads each stored step as ran, skipped or failed, in the tick's order", () => {
-    expect(tickSteps({ kicks: { due: 0, kicked: 0, lagMs: null }, sweep: { kind: "Error", error: "Render 500" }, poll: "not_this_minute" }, [], at(0))).toEqual([
+    expect(tickSteps({ kicks: { due: 0, kicked: 0, lagMs: null }, sweep: { kind: "Error", error: "Incus 500" }, poll: "not_this_minute" }, [], at(0))).toEqual([
       { name: "kicks", state: "ran" },
-      { name: "sweep", state: "failed", failure: { kind: "Error", message: "Render 500", since: at(0).toISOString(), lastAt: at(0).toISOString() } },
+      { name: "sweep", state: "failed", failure: { kind: "Error", message: "Incus 500", since: at(0).toISOString(), lastAt: at(0).toISOString() } },
       { name: "poll", state: "skipped" },
     ]);
   });
@@ -136,7 +137,7 @@ describe("tickSteps", () => {
   });
 
   test("a streak of failures keeps its first run's time across skipped minutes and ends when the step runs", () => {
-    const failed = { kind: "Error", error: "Render 500" };
+    const failed = { kind: "Error", error: "Incus 500" };
     const first = tickSteps({ sweep: failed }, [], at(0));
     const skipped = tickSteps({ sweep: "not_this_minute" }, first, at(1));
     const again = tickSteps({ sweep: failed }, skipped, at(10));

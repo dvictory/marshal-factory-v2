@@ -14,7 +14,7 @@ export type LinearFormState = { kind: "idle" } | { kind: "checking" } | { kind: 
 /** Linear's personal API keys start lin_api_. Checking the shape here saves a round trip to Linear for a pasted typo. */
 const API_KEY = /^lin_api_[A-Za-z0-9]{4,}$/;
 
-const NOT_STARTED = "The check did not start: Render could not be reached. Click Check again in a minute.";
+const NOT_STARTED = "The check did not start: the task queue could not be reached. Click Check again in a minute.";
 
 const field = (form: FormData, name: string) => String(form.get(name) ?? "").trim();
 

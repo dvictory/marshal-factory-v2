@@ -28,7 +28,7 @@ describeDb("smokeInbox", () => {
   const outsideCalls: string[] = [];
   const outside = (name: string) => () => {
     outsideCalls.push(name);
-    return Promise.reject(new Error("the fixture must not reach Render or GitHub"));
+    return Promise.reject(new Error("the fixture must not reach the queue or GitHub"));
   };
   const advance = (job: JobId) =>
     advanceJob(
@@ -65,7 +65,7 @@ describeDb("smokeInbox", () => {
     expect(await readStream(pg.db, jobStream(job)), "the reactor wrote nothing").toEqual(before);
   });
 
-  test("the fixture's merge has no sha, so a Retry revert on it reaches neither GitHub nor Render, even when its number is a real PR", async () => {
+  test("the fixture's merge has no sha, so a Retry revert on it reaches neither GitHub nor the queue, even when its number is a real PR", async () => {
     outsideCalls.length = 0;
     const { job } = await smokeInbox(pg.db, { repo: RepoFullName.parse("acme/web"), number: 1 });
     const [merge] = await pg.db.select().from(schema.merges).where(eq(schema.merges.job, job));

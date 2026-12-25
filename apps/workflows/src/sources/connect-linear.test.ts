@@ -9,9 +9,9 @@ import { randomBytes } from "node:crypto";
 import { connectLinear, type ConnectLinearDeps, linearWebhookUrl } from "./connect-linear";
 import { linearConnection } from "./links";
 
-const PUBLIC_URL = "https://factory-web.onrender.com";
+const PUBLIC_URL = "https://factory.example";
 const OWNER = actorOf("owner1");
-/** An attempt Render would retry after, so an outage throws instead of failing the connection. */
+/** An attempt the queue would retry after, so an outage throws instead of failing the connection. */
 const RETRIED = { runId: "run-1", last: false };
 const repo = RepoFullName.parse("acme/web");
 
@@ -52,7 +52,7 @@ describeDb("connectLinear", () => {
     return { savedAt: updatedAt.toISOString() };
   }
 
-  const deps = (fetch = linear.fetch): ConnectLinearDeps => ({ db: pg.db, keys, publicUrl: PUBLIC_URL, fetch });
+  const deps = (fetch = linear.fetch): ConnectLinearDeps => ({ db: pg.db, keys, webhookOrigin: PUBLIC_URL, fetch });
   const storedSecret = async () => (await sourceInbound(pg.db, keys, "linear"))?.webhookSecret;
   const answerLost = (operation: string) => async (input: string | URL | Request, init?: RequestInit) => {
     const reply = await linear.fetch(input, init);
@@ -75,6 +75,14 @@ describeDb("connectLinear", () => {
       ["factory", false],
       ["factory-failed", false],
     ]);
+  });
+
+  test("a polling factory connects with the labels and asks Linear for no webhook", async () => {
+    const result = await connectLinear({ ...deps(), webhookOrigin: null }, await saved(linear.apiKey), RETRIED);
+    expect(result).toEqual({ kind: "connected", organization: "Acme", webhookId: null });
+    expect(linear.webhooks.size).toBe(0);
+    expect(await sourceConfig(pg.db, "linear")).toMatchObject({ state: "connected", config: { organizationName: "Acme", webhookId: null, webhookUrl: null } });
+    expect(await storedSecret()).toBeNull();
   });
 
   test("a retry converges: the webhook keeps the stored secret, and no label is made twice", async () => {
@@ -106,7 +114,7 @@ describeDb("connectLinear", () => {
     const input = await saved(linear.apiKey);
     await expect(connectLinear(deps(answerLost("WebhookCreate")), input, RETRIED)).rejects.toMatchObject({ kind: "outage" });
     expect(linear.calls.filter((c) => c.operation === "WebhookCreate")).toHaveLength(1);
-    expect(await sourceConfig(pg.db, "linear"), "an outage Render retries does not fail the connection").toMatchObject({ state: "connecting", detail: null });
+    expect(await sourceConfig(pg.db, "linear"), "an outage the queue retries does not fail the connection").toMatchObject({ state: "connecting", detail: null });
     expect(await connectLinear(deps(), input, RETRIED)).toMatchObject({ kind: "connected" });
     expect([...linear.webhooks.values()].map((h) => h.secret)).toEqual([(await storedSecret())!]);
   });
@@ -178,7 +186,7 @@ describeDb("connectLinear", () => {
     expect(await sourceConfig(pg.db, "linear")).toMatchObject({ state: "failed", detail: expect.stringContaining("Linear could not be reached") as string });
   });
 
-  test("an outage leaves the state as it is and throws, so Render retries the run", async () => {
+  test("an outage leaves the state as it is and throws, so the queue retries the run", async () => {
     const input = await saved(linear.apiKey);
     const down = { status: 503, body: {} };
     linear.scripted.set("Viewer", [down, down, down]);

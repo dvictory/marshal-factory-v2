@@ -487,7 +487,7 @@ describeDb("advanceJob against Postgres", () => {
     expect((await pg.db.select({ stage: schema.jobs.stage }).from(schema.jobs).where(eq(schema.jobs.id, c.job)))[0]?.stage).toBe("failed");
   });
 
-  test("a cancel Render refuses does not hold back the stop file", async () => {
+  test("a cancel the queue refuses does not hold back the stop file", async () => {
     const c = await claim();
     const { deps: d, tasks, delivered } = deps(fakeRender(() => "running"));
     await dispatchTurn(pg.db, tasks, c.turn);
@@ -547,6 +547,19 @@ describeDb("advanceJob against Postgres", () => {
     const reads = logs.filter((l) => l.msg === "github.reads").map((l) => l.fields?.gets as number);
     expect(reads).toHaveLength(3);
     expect(Math.max(...reads)).toBeLessThanOrEqual(8);
+  });
+
+  test("a check that failed and then passed on the same commit reads passed, and starts no fix turn", async () => {
+    const { c, github, deps: d, logs, tasks } = await withPr();
+    const review = (id: number, conclusion: string, suite: number) => ({ id, name: "claude-review", status: "completed", conclusion, app: "github-actions", suite }) as const;
+    github.checkRuns.set(HEAD, [review(42, "success", 2), review(41, "failure", 1)]);
+    github.workflowRuns.set(HEAD, [2, 1].map((suite) => ({ suite, workflow: 9, event: "pull_request", branch: "factory/FAC-1" })));
+    github.rules = { required: ["claude-review"] };
+    await advanceJob(d, { job: c.job });
+    expect((await jobRow(c))?.checks).toEqual({ kind: "read", value: { kind: "success", names: ["claude-review"] } });
+    expect(tasks.starts.filter((s) => s.task === "runTurn")).toHaveLength(0);
+    const [gets] = logs.filter((l) => l.msg === "github.reads").map((l) => l.fields?.gets as number);
+    expect(gets, "the dearest full read").toBe(GITHUB_READS.fullObserve + GITHUB_READS.workflowRuns);
   });
 
   test("red CI at the head starts one ci_fix turn whose prompt holds the failing test's log tail, within the evidence run's budget", async () => {

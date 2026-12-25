@@ -17,7 +17,7 @@ export interface Cell {
 
 const INGEST_SEQ = 5;
 
-/** The runTurn points a self-kill can hit: a Render retry would reach the others again with the same crashAt and die again. */
+/** The runTurn points a self-kill can hit: a retry would reach the others again with the same crashAt and die again. */
 const SELF_KILL_POINTS = CRASH_POINTS.filter((point) => {
   try {
     parseSelfKill(point);
@@ -84,7 +84,7 @@ function scenarioOf(cell: Cell): Scenario {
         ...auditThenMerge,
       ]);
     case "idleSuspend":
-      return crash("During a takeover, Render suspends the idle sandbox; after the hand back the next turn resumes it, and the job merges once.", [
+      return crash("During a takeover, the worker suspends the idle sandbox; after the hand back the next turn resumes it, and the job merges once.", [
         { do: "start", as: JOB, prompt },
         expect([turnRunning], "20m"),
         { do: "takeover", job: JOB, action: "take_over" },

@@ -61,7 +61,7 @@ Writes are event-sourced. `append` in `packages/db/src/store.ts` inserts events 
 ## Test against fakes, next to the code
 
 - A test file sits next to its source as `name.test.ts` and uses `bun:test`.
-- Use the fakes in `packages/testing/src` instead of module mocks. `FakeSandboxApi` and `LocalSandboxApi` stand in for Render Sandbox. `FakeGitHub` stands in for the GitHub API and its webhooks. `GitHttpRepo` serves a real git remote. `FAKE_ACP_AGENT` is a scripted ACP agent. `stallProxy` reproduces a peer that goes silent.
+- Use the fakes in `packages/testing/src` instead of module mocks. `FakeSandboxApi` and `LocalSandboxApi` stand in for the sandbox host. `MockIncus` serves the Incus REST API on a unix socket or over HTTPS, for tests of the Incus backend itself. `FakeGitHub` stands in for the GitHub API and its webhooks. `GitHttpRepo` serves a real git remote. `FAKE_ACP_AGENT` is a scripted ACP agent. `stallProxy` reproduces a peer that goes silent.
 - Wrap a suite that needs Postgres in `describeDb`. It waits for the shared server outside the test's own 5 s hook budget, and it honors `SKIP_DB_TESTS`. Get a database with `freshDatabase`.
 - Move a stage in a test with `moveStageNow` from `@factory/db/testing`, not `moveStage` with `at: new Date()`. Claims and retries stamp `stage_at` with the database clock, and the Docker Postgres clock drifts from the host's, so a host-clock move can be skipped as stale.
 - The one place that uses `mock.module` is the server action tests, such as `apps/web/src/jobs/actions.test.ts`. They replace the owner gate and the services module because a server action has no deps argument.
@@ -78,7 +78,7 @@ Write every version in a `package.json` as an exact version, such as `"14.12.0"`
 
 Never edit a migration that has been applied. Add a new one.
 
-Every migration must be safe on a live database. Web's pre-deploy command applies it while the old code still serves requests and workflow tasks still write.
+Every migration must be safe on a live database. `factory-web` applies it as it starts, while tasks on the worker still write with the old code.
 
 - Keep migrations additive. Code one deploy older than the schema still runs against it.
 - Build or drop an index on a big table, above all `events`, with `CONCURRENTLY`. A plain `CREATE INDEX` blocks every write to the table for the whole build. Drizzle Kit never writes `CONCURRENTLY`, so edit the generated SQL by hand. This is the one edit allowed in `packages/db/drizzle/`. Keep the snapshot as Drizzle Kit wrote it. `migrate` runs a migration that contains `CONCURRENTLY` outside a transaction, one statement per `--> statement-breakpoint`, so put only index statements in it.
@@ -99,7 +99,7 @@ The other database scripts run `packages/db/src/cli.ts` and need `DATABASE_URL`.
 
 | Command | What it does |
 |---|---|
-| `bun run db:migrate` | Applies pending migrations. Web's pre-deploy command runs it once per deploy. Workflow tasks only check the schema version and never migrate. |
+| `bun run db:migrate` | Applies pending migrations. `factory-web` runs it each time it starts. Workflow tasks only check the schema version and never migrate. |
 | `bun run db:rebuild` | Truncates the projections and replays them from the event log. |
 | `bun run db:rebuild --check` | Replays into temporary tables, compares `jobs`, `attempts`, `turns` and `members`, prints the differences as JSON, and exits 1 if any table differs. It writes no stored table. |
 | `bun run db:reseal` | Re-encrypts the GitHub App secrets and the connection secrets under `FACTORY_ENCRYPTION_KEY`. Run it after a key rotation, while `FACTORY_ENCRYPTION_KEY_PREVIOUS` still holds the old key. |
@@ -148,3 +148,5 @@ These patterns live in `apps/web` so every page gets them the same way.
 The scripts `apps/web/scripts/*-check.ts` exercise a feature against a real database and a real sandbox. CI does not run them. Each one loads `apps/web/src/services.ts`, so it needs `DATABASE_URL` and the other variables that file reads. Each prints JSON lines for you to read.
 
 `apps/web/scripts/lens-check.ts` builds a fake owner principal so it can call the Lens route without a session. That shortcut belongs only in the script. Never copy it into app code.
+
+`apps/workflows/scripts/sandbox-check.ts` proves the sandbox backend against a real Incus, which no test in CI reaches. Run it on the host after a change to `packages/sandbox/src/incus`, `packages/sandbox/provision` or `deploy/incus`. [deploy/README.md](../deploy/README.md#4-incus-and-zfs) has the command.

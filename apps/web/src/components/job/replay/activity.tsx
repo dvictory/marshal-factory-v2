@@ -249,7 +249,7 @@ function Turn({ entry, item }: { entry: Entry; item: Of<"turn"> }) {
       return (
         <Line entry={entry} icon={PlayIcon}>
           <span className="text-muted-foreground">
-            Turn {item.n} started in a Render sandbox <span className="font-mono text-[11px]">{mark.sandboxId}</span>
+            Turn {item.n} started in a sandbox <span className="font-mono text-[11px]">{mark.sandboxId}</span>
             {mark.credential ? <span data-credential={mark.credential}>, {CREDENTIAL_USE[mark.credential]}</span> : null}
           </span>
         </Line>

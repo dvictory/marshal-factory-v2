@@ -187,8 +187,11 @@ const logOverLimit = (log: LogWriter) =>
 
 const withProcessLimits = (command: readonly string[], limits: AgentLimits) => ["prlimit", ...prlimitArgs(limits), "--", ...command];
 
-/** base.sh installs the browser there. Its version check calls Google, which the job's egress blocks. */
-const BROWSER_ENV = { AGENT_BROWSER_EXECUTABLE_PATH: "/usr/local/bin/chrome-headless-shell", AGENT_BROWSER_NO_VERSION_CHECK: "1" } as const;
+/**
+ * base.sh installs the browser there. Its version check calls Google, which the job's egress blocks. Chrome's own sandbox needs
+ * user namespaces, which Ubuntu denies inside a container. agent-browser turns it off by itself only in Docker.
+ */
+const BROWSER_ENV = { AGENT_BROWSER_EXECUTABLE_PATH: "/usr/local/bin/chrome-headless-shell", AGENT_BROWSER_NO_VERSION_CHECK: "1", AGENT_BROWSER_ARGS: "--no-sandbox" } as const;
 
 export function agentEnv(profile: HarnessProfile, input: TurnInput, user: AgentUser | null, creds: string): Record<string, string> {
   const env: Record<string, string> = {

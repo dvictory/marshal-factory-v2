@@ -216,7 +216,7 @@ describeDb("reconcile against Postgres", () => {
     expect((await reconcile(w.deps, tickAt())).builds).toEqual({ abandoned: 0, base: "started" });
     const key = baseBuildKey(w.target.provisionHash, w.target.groupId, 0, TICK);
     expect(baseBuilds(w.starts)).toEqual([key, key]);
-    expect([...w.runs.keys()].filter((k) => k.startsWith("buildBaseSnapshot:")), "Render runs one build for the repeated key").toEqual([key]);
+    expect([...w.runs.keys()].filter((k) => k.startsWith("buildBaseSnapshot:")), "the queue runs one build for the repeated key").toEqual([key]);
   });
 
   test("a build run that died before it wrote its row is started again under a new key the next hour", async () => {
@@ -267,7 +267,7 @@ describeDb("reconcile against Postgres", () => {
 
     const later = world(() => new Date(at.getTime() + 60_000));
     await reconcile(later.deps, { at: at.toISOString() });
-    expect(reads(later.starts), "the next minute repeats the key, so Render returns the run already started").toEqual([`syncRepo:${web}:reconcile:${window}`]);
+    expect(reads(later.starts), "the next minute repeats the key, so the queue returns the run already started").toEqual([`syncRepo:${web}:reconcile:${window}`]);
 
     await recordRecipeRead(pg.db, web, "f".repeat(40), { kind: "none" }, at, null);
     const read = world(() => at);
@@ -289,7 +289,7 @@ describeDb("reconcile against Postgres", () => {
     await pg.db.delete(schema.repos).where(sql`${schema.repos.fullName} like 'acme/r%'`);
   });
 
-  test("each tick starts a warm build for a repo whose key has none once a base is ready, and retries deletes Render refused", async () => {
+  test("each tick starts a warm build for a repo whose key has none once a base is ready, and retries deletes the sandbox host refused", async () => {
     const web = RepoFullName.parse("acme/web");
     const at = new Date("2026-12-07T12:03:00Z");
     const w = world(() => at);
@@ -324,7 +324,7 @@ describeDb("reconcile against Postgres", () => {
 
     expect((await reconcile(w.deps, { at: fifth.toISOString() })).poll).toMatchObject({ runId: expect.any(String) });
     await reconcile(w.deps, { at: fifth.toISOString() });
-    expect(polls(), "a repeated tick starts under the same key, so Render runs it once").toEqual([`pollSources:${fifth.getTime() / 300_000}`, `pollSources:${fifth.getTime() / 300_000}`]);
+    expect(polls(), "a repeated tick starts under the same key, so the queue runs it once").toEqual([`pollSources:${fifth.getTime() / 300_000}`, `pollSources:${fifth.getTime() / 300_000}`]);
     await reconcile(w.deps, { at: new Date(fifth.getTime() + 300_000).toISOString() });
     expect(new Set(polls()).size).toBe(2);
   });
@@ -449,22 +449,22 @@ describeDb("reconcile against Postgres", () => {
     const c = await claim().then(started);
     await record(c.turn, [...attached, { kind: "turn_ended", outcome: "cancelled", lastSeq: 0, costUsd: null }]);
     const w = world(() => new Date());
-    w.api.failNext("list", Object.assign(new Error("Render 500"), { statusCode: 500 }));
-    await pg.db.execute(sql`insert into task_attempts (run_id, started_at, last_at) values ('trn-reconcile-expired', now() - interval '400 days', now() - interval '400 days')`);
+    w.api.failNext("list", Object.assign(new Error("Incus 500"), { statusCode: 500 }));
+    await pg.db.execute(sql`insert into task_runs (id, task, args, state, finished_at) values ('trn-reconcile-expired', 'runTurn', '[]', 'succeeded', now() - interval '400 days')`);
     const hour = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000);
     const tick = await reconcile(w.deps, { at: hour.toISOString() });
-    expect(tick.sweep).toEqual({ kind: "Error", error: "Render 500" });
+    expect(tick.sweep).toEqual({ kind: "Error", error: "Incus 500" });
     expect(tick.prune).toEqual({ deleted: 1 });
     expect(tick.kicks).toMatchObject({ due: 1, kicked: 1 });
     expect((await reconcile(w.deps, { at: new Date(hour.getTime() + 60_000).toISOString() })).prune, "the prune runs hourly").toBe("not_this_minute");
   });
 
-  test("a sweep reads Render's groups once, and a failed group lookup after the terminations still records the reading", async () => {
+  test("a sweep reads the host's groups once, and a failed group lookup after the terminations still records the reading", async () => {
     await pg.db.delete(schema.heartbeats);
     const w = world(() => new Date());
     const orphan = await w.sandboxes.create({ name: "fx-222222222222222222222222", groupId: SandboxGroupId.parse(FAKE_DEFAULT_GROUP), source: { kind: "base-image" }, networkPolicy: { type: "allow-all" } });
     w.api.sandboxes.get(orphan.id)!.createdAt = new Date(Date.now() - SWEEP.unownedGraceMs - 60_000);
-    w.api.failNext("listGroups", Object.assign(new Error("Render 500"), { statusCode: 500 }));
+    w.api.failNext("listGroups", Object.assign(new Error("Incus 500"), { statusCode: 500 }));
     const tenth = new Date(Math.floor(Date.now() / 600_000) * 600_000 + 1_800_000);
 
     const tick = await reconcile(w.deps, { at: tenth.toISOString() });
@@ -482,7 +482,7 @@ describeDb("reconcile against Postgres", () => {
     expect(tick.sweep).toEqual({ listed: 0, group: { state: "not_listed" }, swept: {} });
   });
 
-  test("a malformed RENDER_SANDBOX_GROUP_ID records as an invalid group id while the rest of the tick runs", async () => {
+  test("a malformed FACTORY_SANDBOX_GROUP_ID records as an invalid group id while the rest of the tick runs", async () => {
     await pg.db.delete(schema.heartbeats);
     const w = world(() => new Date());
     const hour = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 + 3_600_000);

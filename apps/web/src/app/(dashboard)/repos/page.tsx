@@ -1,5 +1,5 @@
-import { AUTONOMY_LABEL, HARNESS_IDS, type HarnessId, jobPath, turnCredentialSource, type WarmSnapshotState, missingEnv, type OnboardingJobView, onboardingStateOf, type Recipe, RECIPE_PATH, type RepoFullName, SECRET_MIN_LENGTH } from "@factory/core";
-import { listConnections, newestOnboardingJobs, listRepoPolicies, listRepoRecipes, listRepoSecrets, newestBaseSnapshotOverview, type RepoRecipe, type RepoRow, type RepoSecretInfo, type WarmSnapshotOverview, warmSnapshotOverviews } from "@factory/db";
+import { AUTONOMY_LABEL, type HarnessId, jobPath, type WarmSnapshotState, missingEnv, type OnboardingJobView, onboardingStateOf, type Recipe, RECIPE_PATH, type RepoFullName, SECRET_MIN_LENGTH } from "@factory/core";
+import { newestOnboardingJobs, listRepoPolicies, listRepoRecipes, listRepoSecrets, newestBaseSnapshotOverview, type RepoRecipe, type RepoRow, type RepoSecretInfo, type WarmSnapshotOverview, warmSnapshotOverviews } from "@factory/db";
 import type { ReachableRepo } from "@factory/github";
 import { PlugIcon } from "lucide-react";
 import Link from "next/link";
@@ -17,6 +17,7 @@ import { SettingsSection } from "@/components/kit/settings";
 import { LocalTime } from "@/components/local-time";
 import { RepoPolicyForm } from "@/components/repos/repo-policy-form";
 import { DeleteSecretButton, SecretChecksToggle, SecretForm, SecretNote, SecretNotes } from "@/components/repos/secret-form";
+import { connectedHarnesses } from "../../../jobs/start-job";
 import { requireCan } from "../../../principal";
 import { db } from "../../../services";
 import { addRepository, rebuildWarmSnapshot, refreshRecipe, setRepositoryEnabled } from "./actions";
@@ -36,17 +37,15 @@ export default async function RepositoriesPage({ searchParams }: { searchParams:
   const { result, repo, after, since } = await searchParams;
   const notice = noticeOf(result, repo);
   const warmOnCurrentBase = async () => warmSnapshotOverviews(db().db, (await newestBaseSnapshotOverview(db().db))?.newest ?? null);
-  const [registered, recipes, secrets, warm, reach, onboarding, connections] = await Promise.all([
+  const [registered, recipes, secrets, warm, reach, onboarding, connected] = await Promise.all([
     listRepoPolicies(db().db),
     listRepoRecipes(db().db),
     listRepoSecrets(db().db),
     warmOnCurrentBase(),
     reachableRepos(),
     newestOnboardingJobs(db().db),
-    listConnections(db().db),
+    connectedHarnesses(db().db),
   ]);
-  const methods = Object.fromEntries(connections.map((row) => [row.provider, row.method]));
-  const connected = HARNESS_IDS.filter((id) => turnCredentialSource(id, methods[id] ?? null, null) !== null);
   const actedOn = listOf(repo);
   // A notice about one registered repository shows in its card, where the owner clicked; any other at the top.
   const inCard = notice !== null && registered.some((row) => actedOn.includes(row.fullName));
@@ -473,7 +472,7 @@ function WarmState({ repo, hasRecipe, invalid, overview }: { repo: RepoFullName;
   return (
     <section aria-label={`Warm snapshot of ${repo}`} data-warm-snapshot={state} className="flex flex-col gap-1.5">
       <div className="flex min-h-6 items-center justify-between gap-2">
-        <h3 className="font-medium text-sm">Warm Render snapshot</h3>
+        <h3 className="font-medium text-sm">Warm snapshot</h3>
         {hasRecipe ? (
           <form action={rebuildWarmSnapshot}>
             <input type="hidden" name="repo" value={repo} />

@@ -66,7 +66,8 @@ export default async function LinearSetup() {
       </header>
       {info?.state === "connected" && info.config.organizationName ? (
         <p className="text-sm" data-linear-organization>
-          Connected to the {info.config.organizationName} workspace. Its webhook sends issue and comment changes from every public team to {info.config.webhookUrl ?? "the factory"}.
+          Connected to the {info.config.organizationName} workspace.{" "}
+          {info.config.webhookUrl ? `Its webhook sends issue and comment changes from every public team to ${info.config.webhookUrl}.` : "The factory reads its issues and comments every 5 minutes."}
         </p>
       ) : null}
       {info?.state === "connected" && info.detail ? (

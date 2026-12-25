@@ -2,13 +2,13 @@ import { FakeIdentityProvider } from "@factory/testing";
 import { expect, test } from "bun:test";
 import { endpointsAt, linearProvider, ProviderError } from "./providers";
 
-const LOCAL = { FACTORY_LOCAL_IDENTITY_URL: "http://127.0.0.1:4566", RENDER_USE_LOCAL_DEV: "true" };
+const LOCAL = { FACTORY_LOCAL_IDENTITY_URL: "http://127.0.0.1:4566", FACTORY_LOCAL_DEV: "true" };
 
-test("the verify harness's fake provider is reached only off Render, with local workflows, at a loopback address", () => {
+test("the verify harness's fake provider is reached only off production, with a local factory, at a loopback address", () => {
   const real = "https://slack.com/openid/connect/authorize?team=T1";
   expect(endpointsAt(LOCAL)(real).href).toBe("http://127.0.0.1:4566/slack.com/openid/connect/authorize?team=T1");
-  expect(endpointsAt({ ...LOCAL, RENDER: "true" })(real).href).toBe(real);
-  expect(endpointsAt({ ...LOCAL, RENDER_USE_LOCAL_DEV: undefined })(real).href).toBe(real);
+  expect(endpointsAt({ ...LOCAL, FACTORY_ENV: "production" })(real).href).toBe(real);
+  expect(endpointsAt({ ...LOCAL, FACTORY_LOCAL_DEV: undefined })(real).href).toBe(real);
   expect(endpointsAt({ ...LOCAL, FACTORY_LOCAL_IDENTITY_URL: "https://idp.example" })(real).href).toBe(real);
   expect(endpointsAt({})(real).href).toBe(real);
 });

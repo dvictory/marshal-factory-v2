@@ -7,10 +7,10 @@ export type TaskName = "runTurn" | "openPr" | "advanceJob" | "reconcile" | "conf
 export type RunStatus = "pending" | "running" | "succeeded" | "failed" | "canceled" | "unknown";
 
 export interface TaskStarter {
-  /** A repeated key within 24 h returns the first run, on the same workflow version. */
+  /** A repeated key within 24 h returns the first run. */
   start(task: TaskName, args: unknown[], idempotencyKey: string): Promise<{ runId: string }>;
   status(runId: string): Promise<RunStatus>;
-  /** DELETE /v1/task-runs/{id}; a cancelled run is not retried. "over": the run had already ended, so nothing was cancelled. */
+  /** A cancelled run is not retried, and its process is killed. "over": the run had already ended, so nothing was cancelled. */
   cancel(runId: string): Promise<"canceled" | "over" | "not_found">;
 }
 
@@ -62,13 +62,13 @@ const SCHEDULED: ReadonlySet<TaskName> = new Set(["reconcile", "pollSources", "r
 
 /** The wait of a task with a later attempt, and of the ops tasks a person reruns by hand. */
 export const BRIEF_SCHEMA_WAIT_MS = 30_000;
-/** A task with no later attempt waits longer, since web's build and pre-deploy migrate can take minutes. */
+/** A task with no later attempt waits longer, since the web unit's build and migrate can take minutes. */
 const LONE_RUN_SCHEMA_WAIT_MS = 2 * 60_000;
 /** The most of a task's timeout the wait may take, so at least three quarters remain for the work the timeout was sized for. */
 export const SCHEMA_WAIT_SHARE = 0.25;
 
 /**
- * How long a task waits for the schema its build expects: 30 s for a task Render retries or a schedule runs again, and
+ * How long a task waits for the schema its build expects: 30 s for a task with retries or one a schedule runs again, and
  * 2 min for a task with neither, never more than a quarter of the task's timeout.
  */
 export const schemaWaitMs = (task: TaskName): number =>
@@ -86,16 +86,24 @@ export const runLifetimeMs = (task: TaskName) => {
   return (1 + maxRetries) * TASK_TIMEOUT_SECONDS[task] * 1_000 + waits.reduce((sum, w) => sum + w, 0);
 };
 
-const RENDER_QUEUE_SLACK_MS = 24 * 3_600_000;
+/** Within it a repeated idempotency key returns the first run. */
+export const TASK_KEY_MS = 24 * 3_600_000;
 
-export const TASK_ATTEMPT_RETENTION_MS = Math.max(...(Object.keys(RETRY) as TaskName[]).map(runLifetimeMs)) + RENDER_QUEUE_SLACK_MS;
+/** How long an ended run stays readable, for a person looking into it. Longer than its key counts. */
+export const TASK_RUN_RETENTION_MS = 7 * 24 * 3_600_000;
 
-/** `n` counts from 1; Render runs a task 1 + maxRetries times. */
+/**
+ * Tasks that hold a worker for minutes to hours. They may not take every slot: the reactor and the schedules are what
+ * moves the other jobs along, and a queue full of agent turns would starve them.
+ */
+export const LONG_TASKS: ReadonlySet<string> = new Set<TaskName>(["runTurn", "runChecks", "buildBaseSnapshot", "buildWarmSnapshot", "connectLogin"]);
+
+/** `n` counts from 1; a task runs 1 + maxRetries times. */
 export const taskAttempt = (task: TaskName, runId: string, n: number): TaskAttempt => ({ runId, last: n > RETRY[task].maxRetries });
 
 export type KickReason = { cause: "intent" | "turn" | "pr" | "claim" | "slot" | "wake" | "hint" | "command"; id: string };
 
-/** One advanceJob run per reason: Render returns the first run for a repeated key. */
+/** One advanceJob run per reason: the queue returns the first run for a repeated key. */
 export const kickKey = (job: JobId, r: KickReason): string => `advanceJob:${job}:${r.cause}:${r.id}`;
 
 export const connectSlackKey = (savedAt: Date): string => `connectSlack:${savedAt.getTime()}`;
@@ -150,8 +158,8 @@ export function wakeKick(wakeAt: Date, now: Date): KickReason {
   return { cause: "wake", id: rekick > 0 ? `${wakeAt.getTime()}+${rekick}` : String(wakeAt.getTime()) };
 }
 
-/** A local `render workflows dev` server, and the verify harness's fake GitHub, are reached only off Render, where Render's own `RENDER` variable is unset. */
-export const localWorkflowsRequested = (env: Record<string, string | undefined>): boolean => !env.RENDER && env.RENDER_USE_LOCAL_DEV === "true";
+/** A disposable factory on a developer's machine: sandboxes are plain directories, and the verify harness's fake GitHub is trusted. Never in production. */
+export const localFactoryRequested = (env: Record<string, string | undefined>): boolean => env.FACTORY_ENV !== "production" && env.FACTORY_LOCAL_DEV === "true";
 
 const MAX_RUNNING_SETTING = "FACTORY_MAX_RUNNING_JOBS";
 export const DEFAULT_MAX_RUNNING = 3;

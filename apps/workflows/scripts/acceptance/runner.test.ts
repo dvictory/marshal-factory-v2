@@ -86,7 +86,7 @@ describe("transient read errors", () => {
   const flaky = (fails: number) => {
     let left = fails;
     return () => {
-      if (left-- > 0) throw new Error("jobState failed: 502 from Render");
+      if (left-- > 0) throw new Error("jobState failed: the queue is down");
       return jobView({ stage: "waiting", question: { id: "q_1" } });
     };
   };
@@ -103,7 +103,7 @@ describe("transient read errors", () => {
     const { ops, calls } = fakeOps([], { jobState: flaky(99) as never });
     const steps: Scenario["steps"] = [{ do: "start", as: "a", prompt: "p" }, { do: "expect", job: "a", that: [{ kind: "questionOpen" }] }];
     const outcome = await run("t", scenario(steps), { ops, repo: emptyRepo, clock: fakeClock(), log: () => {} }, OPTIONS);
-    expect(outcome).toMatchObject({ kind: "failed", failures: [{ step: 2, message: "read failed 3 times: jobState failed: 502 from Render" }] });
+    expect(outcome).toMatchObject({ kind: "failed", failures: [{ step: 2, message: "read failed 3 times: jobState failed: the queue is down" }] });
     expect(calls.filter((c) => c.task === "jobState")).toHaveLength(3);
   });
 
@@ -355,7 +355,7 @@ describe("crash steps", () => {
     });
   });
 
-  test("sandboxSuspended reads the latest turn's sandbox from Render until it is suspended", async () => {
+  test("sandboxSuspended reads the latest turn's sandbox from the host until it is suspended", async () => {
     const statuses = ["running", "suspending", "suspended"];
     const { faults, hits } = fakeFaults({ sandboxStatus: async (id) => (hits.push(`status ${id}`), statuses.shift() ?? "suspended") });
     const { ops } = fakeOps([{ turns: [{ ...live, state: "ended", outcome: "interrupted" }] }]);

@@ -117,10 +117,12 @@ describe("blocks", () => {
     expect(filed("filed", "a <b> & c", "https://f/jobs/x")).toMatchObject({ replace_original: true, blocks: [{ text: { text: "*Filed* · a &lt;b&gt; &amp; c" } }, {}] });
   });
 
-  test("the manifest points every request url and the link callback at this factory", () => {
-    const text = JSON.stringify(slackManifest("https://factory.example"));
-    for (const path of ["/api/slack/commands", "/api/slack/interactions", "/account/link/slack/callback"]) expect(text).toContain(`https://factory.example${path}`);
-    expect(slackManifest("https://factory.example").oauth_config.scopes.user).toEqual(["openid", "profile"]);
-    expect(slackManifest("https://factory.example").oauth_config.scopes.bot, "joining a public channel lets the app read the history it recovers from").toContain("channels:join");
+  test("the manifest points Slack's calls at the webhook address and the link callback at the dashboard", () => {
+    const manifest = slackManifest("https://factory.example", "https://hooks.example");
+    expect(manifest.features.slash_commands.map((c) => c.url)).toEqual(["https://hooks.example/api/slack/commands"]);
+    expect(manifest.settings.interactivity.request_url).toBe("https://hooks.example/api/slack/interactions");
+    expect(manifest.oauth_config.redirect_urls).toEqual(["https://factory.example/account/link/slack/callback"]);
+    expect(manifest.oauth_config.scopes.user).toEqual(["openid", "profile"]);
+    expect(manifest.oauth_config.scopes.bot, "joining a public channel lets the app read the history it recovers from").toContain("channels:join");
   });
 });
