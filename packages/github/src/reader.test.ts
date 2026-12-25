@@ -46,6 +46,41 @@ test("check runs and statuses read at the head with their own grant", async () =
   expect(github.minted.at(-1)?.permissions).toEqual({ checks: "read", statuses: "read", metadata: "read" });
 });
 
+const claudeReview = (id: number, conclusion: string | null, suite: number) => ({ id, name: "claude-review", status: conclusion ? "completed" : "in_progress", conclusion, app: "github-actions", suite }) as const;
+const reviewRun = (suite: number) => ({ suite, workflow: 9, event: "pull_request", branch: "factory/FAC-1" });
+const idsAt = async (read = reader()) => {
+  const checks = await read.checks(repo, head);
+  return checks.kind === "read" ? { ids: checks.value.runs.map((r) => r.id), total: checks.value.runsTotal } : checks;
+};
+
+test("a workflow run again on the same commit counts by its newest result", async () => {
+  github.checkRuns.set(head, [claudeReview(3, "success", 30), claudeReview(2, "failure", 20), claudeReview(1, "failure", 10)]);
+  github.workflowRuns.set(head, [reviewRun(30), reviewRun(20), reviewRun(10)]);
+  expect(await idsAt()).toEqual({ ids: [3], total: 1 });
+
+  github.checkRuns.set(head, [claudeReview(3, null, 30), claudeReview(2, "failure", 20)]);
+  expect(await idsAt(), "a run still going replaces the failure it retries").toEqual({ ids: [3], total: 1 });
+});
+
+test("without Actions read, an older failure still counts", async () => {
+  github.checkRuns.set(head, [claudeReview(2, "success", 20), claudeReview(1, "failure", 10)]);
+  github.workflowRuns.set(head, [reviewRun(20), reviewRun(10)]);
+  github.installationPermissions.set(INSTALLATION, { contents: "write", pull_requests: "write", checks: "read", statuses: "read", metadata: "read" });
+  expect(await idsAt()).toEqual({ ids: [2, 1], total: 2 });
+});
+
+test("the workflow runs are read only when a check that has not passed has a newer namesake", async () => {
+  const listed = () => github.calls.filter((c) => c.path.includes("/actions/runs")).length;
+  github.checkRuns.set(head, [claudeReview(2, "failure", 20), claudeReview(1, "success", 10)]);
+  await idsAt();
+  github.checkRuns.set(head, [claudeReview(2, "failure", 10), { ...claudeReview(1, "failure", 10), name: "test" }]);
+  await idsAt();
+  expect(listed()).toBe(0);
+  github.checkRuns.set(head, [claudeReview(2, "success", 20), claudeReview(1, "failure", 10)]);
+  await idsAt();
+  expect(listed()).toBe(1);
+});
+
 test("the rules 403 'Upgrade to GitHub Pro' reads none required, and duplicates read once", async () => {
   github.rules = { refused: RULES_PLAN_MESSAGE };
   expect(await reader().requiredChecks(repo, "main")).toEqual({ kind: "read", names: [] });

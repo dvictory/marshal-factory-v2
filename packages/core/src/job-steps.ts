@@ -50,9 +50,10 @@ export const MERGEABILITY_POLL = { everyMs: 5_000, rereads: 3, thenMs: 60_000 } 
 /**
  * GitHub requests one reactor run may make (the perf budget), and the most a full read of a PR costs: the installation
  * lookup, the pull, check runs, statuses, reviews, one page of files, and the base's rulesets and branch for its required
- * checks. A pull re-read costs one.
+ * checks. A pull re-read costs one. Telling a rerun check from another of its name costs `workflowRuns` on top, at a
+ * commit where a check that has not passed has a newer namesake.
  */
-export const GITHUB_READS = { perRun: 8, fullObserve: 8, ciEvidence: 1 + 2 * EVIDENCE_MAX.checks, reviewEvidence: 1, branchPr: 1 } as const;
+export const GITHUB_READS = { perRun: 8, fullObserve: 8, workflowRuns: 1, ciEvidence: 1 + 2 * EVIDENCE_MAX.checks, reviewEvidence: 1, branchPr: 1 } as const;
 
 export const MERGE_REVERT_POLL = { reads: 3, everyMs: 5_000 } as const;
 export const MERGE_REVERT_FILE_PAGES = 1;
