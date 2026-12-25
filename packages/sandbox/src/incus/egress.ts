@@ -1,3 +1,4 @@
+import { DEFAULT_LLM_UPSTREAM } from "@factory/core";
 import dns from "node:dns/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import net from "node:net";
@@ -245,7 +246,7 @@ const lookupAll = async (host: string): Promise<string[]> => (await dns.lookup(h
 
 const EgressEnv = z.object({
   FACTORY_LLM_URL: z.url({ protocol: /^http$/ }).optional(),
-  FACTORY_LLM_UPSTREAM: z.url({ protocol: /^http$/ }).default("http://127.0.0.1:3000"),
+  FACTORY_LLM_UPSTREAM: z.url({ protocol: /^http$/ }).default(DEFAULT_LLM_UPSTREAM),
   FACTORY_EGRESS_PRIVATE_HOSTS: z.string().default(""),
 });
 

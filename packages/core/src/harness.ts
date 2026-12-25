@@ -82,10 +82,11 @@ export const HARNESSES: Record<HarnessId, HarnessSpec> = {
 export const isProviderId = (value: unknown): value is ProviderId => PROVIDER_IDS.some((id) => id === value);
 export const isLoginProviderId = (value: unknown): value is LoginProviderId => LOGIN_PROVIDER_IDS.some((id) => id === value);
 
-export function turnCredentialSource(harness: HarnessId, stored: ConnectionMethod | null, sandbox: CredentialSource | null): CredentialSource | null {
+/** `serverKey` is whether the dashboard holds a key for the model proxy to send. Null means the harness is not connected. */
+export function turnCredentialSource(harness: HarnessId, stored: ConnectionMethod | null, sandbox: CredentialSource | null, serverKey: boolean): CredentialSource | null {
   const spec = HARNESSES[harness];
   const reachable = (source: CredentialSource) => sandbox === null || spec.egress[source].every((host) => spec.egress[sandbox].includes(host));
-  const candidates: (CredentialSource | null)[] = [stored, spec.serverKey ? "proxy" : null];
+  const candidates: (CredentialSource | null)[] = [stored, spec.serverKey && serverKey ? "proxy" : null];
   return candidates.find((source): source is CredentialSource => source !== null && reachable(source)) ?? stored;
 }
 

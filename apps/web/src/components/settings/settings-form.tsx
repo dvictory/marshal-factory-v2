@@ -1,6 +1,6 @@
 "use client";
 
-import { type ConnectionMethod, HARNESS_IDS, HARNESSES, type HarnessId, MAX_RUNNING_LIMIT, type ProviderId, turnCredentialSource, type WorkspaceSettings } from "@factory/core";
+import { HARNESS_IDS, HARNESSES, type HarnessId, MAX_RUNNING_LIMIT, type WorkspaceSettings } from "@factory/core";
 import { useRouter } from "next/navigation";
 import { startTransition, useActionState, useRef, useState } from "react";
 import { HarnessLogo } from "@/components/brand/harness-logo";
@@ -34,7 +34,7 @@ const savedValues = (settings: WorkspaceSettings): Values => ({
   computeUsdPerHour: String(settings.computeUsdPerHour),
 });
 
-export function SettingsForm({ settings, revision: loadedRevision, connected }: { settings: WorkspaceSettings; revision: number; connected: Partial<Record<ProviderId, ConnectionMethod>> }) {
+export function SettingsForm({ settings, revision: loadedRevision, connected }: { settings: WorkspaceSettings; revision: number; connected: readonly HarnessId[] }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
@@ -67,7 +67,7 @@ export function SettingsForm({ settings, revision: loadedRevision, connected }: 
     revision.current += 1;
     setDraft({ edits: {}, revision: revision.current });
   };
-  const usable = (id: HarnessId) => turnCredentialSource(id, connected[id] ?? null, null) !== null;
+  const usable = (id: HarnessId) => connected.includes(id);
   const status = pending
     ? { text: "Saving…", tone: "text-muted-foreground" }
     : result.kind === "error"

@@ -100,7 +100,7 @@ describeDb("openPr against Postgres, a local sandbox, the real driver and a fake
         FACTORY_WORKSPACE_ROOT: `${api.root}/workspace`,
         FACTORY_CREDS_ROOT: `${api.root}/factory/creds`,
       },
-      llm: { baseUrl: "https://factory.test/api/llm", tokenFor: (turn) => llmTurnToken(LLM_KEY, turn), openCallWaitMs: 0 },
+      llm: { baseUrl: "https://factory.test/api/llm", tokenFor: (turn) => llmTurnToken(LLM_KEY, turn), openCallWaitMs: 0, serverKey: async () => true },
       connections: connectionStore(pg.db, LLM_KEY),
       repoSecrets: (repo) => unsealRepoSecrets(pg.db, LLM_KEY, repo),
       driver: { bundle, root: `${api.root}/factory`, credsRoot: `${api.root}/factory/creds` },

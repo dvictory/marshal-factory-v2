@@ -59,7 +59,8 @@ export const noOpenCalls = (): OpenCalls => ({ perTurn: new Map(), bufferedBytes
 export interface LlmProxyDeps {
   db: Db;
   key: SealingKeys;
-  anthropicKey: string;
+  /** Null when the host has none, so only harnesses with their own connection can run. */
+  anthropicKey: string | null;
   upstream: string;
   fetch: typeof fetch;
   limits: LlmLimits;
@@ -132,9 +133,14 @@ const REFUSALS: { readonly [R in LlmRefusal]: () => Response } = {
   expired: () => anthropicError(403, "permission_error", "this token's turn is past its deadline"),
 };
 
+/** The worker reads this answer to `/api/hello` as "no server key" (`serverKeySet` in apps/workflows). */
+const noServerKey = () => anthropicError(403, "permission_error", "Claude Code is not connected and the factory has no server key. Connect it under Settings, Harnesses.");
+
 export async function handleLlm(request: Request, deps: LlmProxyDeps): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.startsWith(`${LLM_MOUNT}/`) ? url.pathname.slice(LLM_MOUNT.length) : url.pathname;
+  const { anthropicKey } = deps;
+  if (!anthropicKey) return noServerKey();
   if (path === "/api/hello" && (request.method === "HEAD" || request.method === "GET")) return new Response(null, { status: 200 });
   const endpoint: Endpoint | undefined = request.method === "POST" ? ENDPOINTS[path as keyof typeof ENDPOINTS] : undefined;
   if (!endpoint) return anthropicError(404, "not_found_error", `the factory's model proxy does not serve ${request.method} ${path}`);
@@ -161,7 +167,7 @@ export async function handleLlm(request: Request, deps: LlmProxyDeps): Promise<R
     const admission = await admitLlmCall(deps.db, { id, turn, endpoint, model: call.model, reserveNanoUsd, now: deps.clock() });
     if (admission.kind === "refused") return refusal(deps, turn, admission.reason);
     forwarded = true;
-    return await forward(request, deps, { id, turn, model: call.model, endpoint, path, fast: call.fast, reserveNanoUsd }, body, slot);
+    return await forward(request, { ...deps, anthropicKey }, { id, turn, model: call.model, endpoint, path, fast: call.fast, reserveNanoUsd }, body, slot);
   } finally {
     if (!forwarded) slot.release();
   }
@@ -303,7 +309,7 @@ function billedNanoUsd(call: Call, end: LlmCallEnd, metered: Metered): number {
   return ranToItsReportedEnd ? measured : Math.max(call.reserveNanoUsd, measured);
 }
 
-async function forward(request: Request, deps: LlmProxyDeps, call: Call, body: Uint8Array<ArrayBuffer>, slot: Slot): Promise<Response> {
+async function forward(request: Request, deps: LlmProxyDeps & { anthropicKey: string }, call: Call, body: Uint8Array<ArrayBuffer>, slot: Slot): Promise<Response> {
   const abort = new AbortController();
   let ended: LlmCallEnd | null = null;
   const stop = (end: LlmCallEnd) => {

@@ -112,7 +112,7 @@ export const OUTCOME_TEXT: Record<TurnOutcome, string> = {
   stopped_deadline: "stopped at the deadline",
   failed_no_github_app: "no GitHub App is set up",
   failed_github_not_installed: "GitHub App not installed",
-  failed_not_connected: "the harness is not connected; connect it on the Connect page",
+  failed_not_connected: "the harness is not connected; connect it under Settings, Harnesses",
   failed_setup: "the repository's setup failed",
   interrupted: "interrupted",
 };

@@ -24,6 +24,7 @@ import { BuildWarmSnapshotInput, buildWarmSnapshot } from "../warm/build-warm-sn
 import { noCrash, parseSelfKill, selfKillAt } from "../turn/crash";
 import { TURN_TIMINGS, type TurnDeps } from "../turn/deps";
 import { runTurn } from "../turn/run-turn";
+import { serverKeySet } from "../turn/server-key";
 import { taskRegistry } from "../queue/registry";
 import { serve } from "../queue/serve";
 import { seedReadyBaseSnapshot } from "./seed-base-snapshot";
@@ -39,6 +40,8 @@ const DRIVER_DIST = process.env.FACTORY_LOCAL_DRIVER_DIST ?? `${REPO_ROOT}packag
 const SANDBOX_ROOT = localSandboxRoot(process.env);
 
 const DEV_ONLY_LLM_KEY = process.env.FACTORY_ENCRYPTION_KEY ?? "local-dev-key-local-dev-key-local";
+const LLM_URL = process.env.FACTORY_LLM_URL ?? "http://127.0.0.1:3000/api/llm";
+const turnLog = (msg: string, fields: Record<string, unknown> = {}) => console.error(JSON.stringify({ level: "info", component: "turn", msg, ...fields }));
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("set DATABASE_URL to the local database");
 
@@ -65,7 +68,7 @@ async function withLocalDeps<T>(run: (deps: TurnDeps, wiring: JobWiring) => Prom
         FACTORY_WORKSPACE_ROOT: `${api.root}/workspace`,
         FACTORY_CREDS_ROOT: `${api.root}/factory/creds`,
       },
-      llm: { baseUrl: process.env.FACTORY_LLM_URL ?? "http://127.0.0.1:3000/api/llm", tokenFor: (turn) => llmTurnToken(sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY }), turn), openCallWaitMs: 0 },
+      llm: { baseUrl: LLM_URL, tokenFor: (turn) => llmTurnToken(sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY }), turn), openCallWaitMs: 0, serverKey: () => serverKeySet({ proxyUrl: LLM_URL, log: turnLog }) },
       connections: connectionStore(database.db, sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY })),
       repoSecrets: (repo) => unsealRepoSecrets(database.db, sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: DEV_ONLY_LLM_KEY }), repo),
       driver,
@@ -74,7 +77,7 @@ async function withLocalDeps<T>(run: (deps: TurnDeps, wiring: JobWiring) => Prom
       crash: noCrash,
       clock: () => new Date(),
       timings: TURN_TIMINGS,
-      log: (msg, fields = {}) => console.error(JSON.stringify({ level: "info", component: "turn", msg, ...fields })),
+      log: turnLog,
     };
     return await run(deps, { db: database.db, tasks: deps.tasks, sandboxes, driver, turnDeps: async () => deps, prReader: async () => null });
   } finally {

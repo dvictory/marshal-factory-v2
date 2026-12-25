@@ -111,7 +111,7 @@ Then fill in the empty values:
 | `/etc/marshal-factory/factory.env` | `FACTORY_PUBLIC_URL`: the URL above. |
 | `/etc/marshal-factory/web.env` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: from the OAuth app. |
 | | `FACTORY_OWNER_GITHUB_LOGIN`: your GitHub login. Only this account can sign in as the owner. |
-| | `ANTHROPIC_API_KEY`: optional. Leave it empty if you connect Claude on the dashboard or use another agent. |
+| | `ANTHROPIC_API_KEY`: optional. Leave it empty if you connect Claude on the dashboard or use another agent. With neither, Claude jobs fail at once as not connected. |
 
 Passkeys work only over HTTPS or on `localhost`, because browsers require it. [Tailscale](https://tailscale.com/kb/1312/serve) gives a private host an HTTPS name: `sudo tailscale serve --bg --https=10443 http://127.0.0.1:3000`. For a public one, see [Webhooks](#webhooks).
 

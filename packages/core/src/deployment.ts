@@ -13,6 +13,11 @@ export function publicUrlOf(env: Env): string {
  */
 export const llmUrlOf = (env: Env): string => env.FACTORY_LLM_URL || new URL("/api/llm", publicUrlOf(env)).toString();
 
+export const DEFAULT_LLM_UPSTREAM = "http://127.0.0.1:3000";
+
+/** The same proxy as a service on the host reaches it: the name in `FACTORY_LLM_URL` exists only on the sandbox bridge. */
+export const llmHostUrlOf = (env: Env): string => (env.FACTORY_LLM_URL ? new URL(new URL(env.FACTORY_LLM_URL).pathname, env.FACTORY_LLM_UPSTREAM || DEFAULT_LLM_UPSTREAM).toString() : llmUrlOf(env));
+
 /** Where GitHub, Linear and Slack call the factory, when only its webhook routes are on the internet. The dashboard's own URL otherwise. */
 export const webhookOriginOf = (env: Env, publicUrl: string = publicUrlOf(env)): string => new URL(env.FACTORY_WEBHOOK_URL || publicUrl).origin;
 

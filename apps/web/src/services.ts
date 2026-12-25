@@ -16,11 +16,13 @@ import { LLM_LIMITS, type LlmProxyDeps, noOpenCalls } from "./llm/proxy";
 /** Below checkHealth's outer deadline, so the driver retires a stalled connection before the probe gives up on it. */
 export const DRIVER_TIMEOUT_MS = 1_500;
 
-function env(name: "DATABASE_URL" | "ANTHROPIC_API_KEY"): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is not set`);
+function databaseUrl(): string {
+  const value = process.env.DATABASE_URL;
+  if (!value) throw new Error("DATABASE_URL is not set");
   return value;
 }
+
+export const serverKey = (): string | null => process.env.ANTHROPIC_API_KEY || null;
 
 // Next loads this module once per bundle layer (pages, route handlers, server actions) in one process. Each copy
 // would open its own pool and LISTEN connection, so both live on globalThis and stay one per process.
@@ -30,12 +32,12 @@ const shared = globalThis as typeof globalThis & { factoryDatabase?: Database; f
 export const WEB_STATEMENT_TIMEOUT_MS = 15_000;
 
 export function db(): Database {
-  shared.factoryDatabase ??= createDatabase(env("DATABASE_URL"), 5, { statementTimeoutMs: WEB_STATEMENT_TIMEOUT_MS });
+  shared.factoryDatabase ??= createDatabase(databaseUrl(), 5, { statementTimeoutMs: WEB_STATEMENT_TIMEOUT_MS });
   return shared.factoryDatabase;
 }
 
 export function hub(): JobHub {
-  shared.factoryHub ??= createHub(env("DATABASE_URL"));
+  shared.factoryHub ??= createHub(databaseUrl());
   return shared.factoryHub;
 }
 
@@ -84,7 +86,7 @@ export function llmProxyDeps(): LlmProxyDeps {
   llm ??= {
     db: db().db,
     key: sealingKey(),
-    anthropicKey: env("ANTHROPIC_API_KEY"),
+    anthropicKey: serverKey(),
     upstream: "https://api.anthropic.com",
     fetch,
     limits: LLM_LIMITS,

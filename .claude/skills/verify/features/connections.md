@@ -4,7 +4,7 @@ The Harnesses settings page (`/settings/harnesses`) lists the harnesses a job ca
 
 ## Sub-features
 
-- `conn-list` shows Claude Code as running on the factory's server key (`[data-server-key]` in its status line) until it has a connection, and Codex, Cursor and Grok Build as `Not connected`. Every card that offers a subscription shows the licence notice (`[data-subscription-terms]`). Local.
+- `conn-list` shows Claude Code as running on the factory's server key (`[data-server-key]` in its status line) until it has a connection, or as `Not connected` when the web service has no `ANTHROPIC_API_KEY`, and Codex, Cursor and Grok Build as `Not connected`. Every card that offers a subscription shows the licence notice (`[data-subscription-terms]`). Local.
 - `conn-token` saves a Claude setup token, refuses an API key pasted in its place, and shows `Subscription · token ending <last 4>`. A Claude job then records `credential: subscription` on `turn.started`, `cost_usd` null on `turn.ended`. The job page shows `Subscription`, and the turn, header, board card, the `/jobs` panel and `/spend` show its tokens or `not metered`, never a dollar amount. Local.
 - `conn-key` saves an API key and marks the provider connected. Local.
 - `conn-form` enables the harness in the job form's `Harness` combobox once its provider is connected. Local.

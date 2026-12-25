@@ -1,4 +1,4 @@
-import { BRIEF_SCHEMA_WAIT_MS, HARNESSES, JOB_LIMITS, ingressOf, keptSandboxMs, LLM_TOKEN_PATTERN, llmUrlOf, type ProviderId, publicUrlOf, retentionPolicy, type RepoFullName, schemaWaitMs, type TaskStarter, type TurnId, webhookOriginOf } from "@factory/core";
+import { BRIEF_SCHEMA_WAIT_MS, HARNESSES, JOB_LIMITS, ingressOf, keptSandboxMs, LLM_TOKEN_PATTERN, llmHostUrlOf, llmUrlOf, type ProviderId, publicUrlOf, retentionPolicy, type RepoFullName, schemaWaitMs, type TaskStarter, type TurnId, webhookOriginOf } from "@factory/core";
 import {
   awaitSchema,
   connectionMethod,
@@ -44,6 +44,7 @@ import { type CrashHook, noCrash } from "./turn/crash";
 import { runTurn } from "./turn/run-turn";
 import { Refused } from "./failure";
 import { authOf } from "./turn/connection";
+import { serverKeySet } from "./turn/server-key";
 import { type CloneCredential, type ConnectionStore, type RepoAccess, TURN_TIMINGS, type TurnDeps, type WorkspaceSource } from "./turn/deps";
 
 type Env = Record<string, string | undefined>;
@@ -159,7 +160,7 @@ async function turnDepsOf(db: Db, sandboxes: SandboxClient, { crash, workspace =
     maxRunning: (await loadSettings(db)).maxRunning,
     networkPolicy: jobEgress(baseUrl, instanceType),
     sandboxEnv: {},
-    llm: { baseUrl, tokenFor: (turn) => llmTurnToken(sealingKeys, turn), openCallWaitMs: LLM_SETTLE_MS },
+    llm: { baseUrl, tokenFor: (turn) => llmTurnToken(sealingKeys, turn), openCallWaitMs: LLM_SETTLE_MS, serverKey: () => serverKeySet({ proxyUrl: llmHostUrlOf(env), log }) },
     connections: connectionStore(db, sealingKeys),
     repoSecrets: (repo) => unsealRepoSecrets(db, sealingKeys, repo),
     driver: {},

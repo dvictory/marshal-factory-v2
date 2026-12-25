@@ -54,14 +54,14 @@ function SignIn({ provider, label, login, now }: { provider: LoginProviderId; la
 }
 
 /** The factory's server key runs jobs as well as a saved credential does, so it reads as on. */
-function toneOf(spec: HarnessSpec, connection: ConnectionInfo | null): ConnectionTone {
-  return connection || spec.serverKey ? "on" : "off";
+function toneOf(serverKey: boolean, connection: ConnectionInfo | null): ConnectionTone {
+  return connection || serverKey ? "on" : "off";
 }
 
 /** Two letters, since three of the harnesses start with C. */
 const MARK: Record<ProviderId, string> = { claude: "Cl", codex: "Cx", cursor: "Cu", grok: "Gk" };
 
-function statusOf(spec: HarnessSpec, connection: ConnectionInfo | null) {
+function statusOf(serverKey: boolean, connection: ConnectionInfo | null) {
   if (connection) {
     return (
       <>
@@ -69,10 +69,10 @@ function statusOf(spec: HarnessSpec, connection: ConnectionInfo | null) {
       </>
     );
   }
-  return spec.serverKey ? <span data-server-key>Runs on the factory&apos;s server key, metered by the model proxy</span> : "Not connected";
+  return serverKey ? <span data-server-key>Runs on the factory&apos;s server key, metered by the model proxy</span> : "Not connected";
 }
 
-export function ProviderCard({ spec, provider, connection, login, now }: { spec: HarnessSpec; provider: ProviderId; connection: ConnectionInfo | null; login: LoginRow | null; now: Date }) {
+export function ProviderCard({ spec, serverKey, provider, connection, login, now }: { spec: HarnessSpec; serverKey: boolean; provider: ProviderId; connection: ConnectionInfo | null; login: LoginRow | null; now: Date }) {
   const replacing = connection !== null;
   const titleId = `${provider}-harness`;
   return (
@@ -80,13 +80,13 @@ export function ProviderCard({ spec, provider, connection, login, now }: { spec:
       aria-labelledby={titleId}
       data-harness={provider}
       data-connected={connection ? connection.method : "none"}
-      header={<ConnectionHeader heading="h2" id={titleId} label={spec.label} mark={MARK[provider]} icon={<HarnessLogo harness={provider} className="size-5" />} tone={toneOf(spec, connection)} status={statusOf(spec, connection)} />}
+      header={<ConnectionHeader heading="h2" id={titleId} label={spec.label} mark={MARK[provider]} icon={<HarnessLogo harness={provider} className="size-5" />} tone={toneOf(serverKey, connection)} status={statusOf(serverKey, connection)} />}
       footer={
         connection ? (
           <>
             Saved <LocalTime iso={connection.updatedAt.toISOString()} />
           </>
-        ) : spec.serverKey ? (
+        ) : serverKey ? (
           "No credential saved, so jobs use the server key"
         ) : (
           "No credential saved"

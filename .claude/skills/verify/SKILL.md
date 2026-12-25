@@ -50,6 +50,7 @@ Options, as environment variables:
 
 - `VERIFY_SKIP_WEB_BUILD=1` reuses the last `next build`. Use it only when nothing under `apps/web` or a package it imports changed.
 - `FACTORY_LOCAL_AGENT_DELAY_MS` sets the replay delay per recorded frame (default 400). Raise it to keep a turn running long enough to act mid-turn.
+- `VERIFY_SERVER_KEY=` (set but empty) starts the dashboard without an Anthropic server key, as `no-server-key.ts` needs.
 - `FACTORY_LOCAL_FIXTURE` replays another recorded session from `packages/testing/fixtures/acp/`.
 
 The run's settings live in `.verify/current/env`: `VERIFY_BASE_URL`, `DATABASE_URL`, the ports and the git commit it was built from.
@@ -66,7 +67,7 @@ Read-only. Run it first whenever anything looks wrong. It checks that the contai
 
 Sign-in is already done. `up.sh` signs in as the GitHub user `octocat` (`FACTORY_OWNER_GITHUB_LOGIN`) through Better Auth with GitHub's responses faked in-process (`apps/web/src/test-sign-in.ts`). The session is a real row in the run's database, and `.verify/current/owner.json` holds the cookie as Playwright storage state. `sign-in.ts <file> hubot`, run with `.verify/current/env` loaded, tries a second GitHub user and exits 1 with `not_invited`; `sign-in.ts <file> hubot <token>` signs hubot in through an invite link, and `openDashboard(check, { as: "hubot" })` then drives as hubot. After `Sign out`, run `sign-in.ts .verify/current/owner.json` the same way to sign the owner back in.
 
-Ready-made checks. Each exits 0 only when every assertion held, and prints its evidence folder. Apart from `setup.ts`, which needs a fresh run, and `webhook-setup.ts`, which needs a run no GitHub delivery has reached yet, they run in any order on one factory: a check that touches shared state (hubot's seat, the workspace settings, the Slack and Linear connections, linked accounts, the owner's passkeys) clears it before it starts and again when it ends, with `scripts/fresh-state.ts`.
+Ready-made checks. Each exits 0 only when every assertion held, and prints its evidence folder. Apart from `setup.ts`, which needs a fresh run, `webhook-setup.ts`, which needs a run no GitHub delivery has reached yet, and `no-server-key.ts`, which needs a run without a server key, they run in any order on one factory: a check that touches shared state (hubot's seat, the workspace settings, the Slack and Linear connections, linked accounts, the owner's passkeys) clears it before it starts and again when it ends, with `scripts/fresh-state.ts`.
 
 ```sh
 bun .claude/skills/verify/checks/new-job.ts    # composer → job page → live timeline → reload → turn ends → Home's Inbox link counts it → Inbox lists it; no repeated stream versions
@@ -76,6 +77,7 @@ bun .claude/skills/verify/checks/review.ts     # turn running → files in the w
 bun .claude/skills/verify/checks/takeover.ts   # question → take over → command → hand back → answer resumes the session → interrupt → stop → activity
 bun .claude/skills/verify/checks/repositories.ts  # fake GitHub → add → disable → enable, one repo fact each → removal webhook disables, no fact → enable refused → /activity names the owner
 bun .claude/skills/verify/checks/onboarding.ts    # fake GitHub with no recipe → add → onboarding job writing → Refresh files no second job → Stop → failed → job page Retry job → attempt 2 → writing
+bun .claude/skills/verify/checks/no-server-key.ts # needs VERIFY_SERVER_KEY= : Claude reads Not connected → add a repo → its Claude job fails before a sandbox is made and says why → save a token → Retry runs on it
 bun .claude/skills/verify/checks/recipe.ts        # fake GitHub with a recipe → add → recipe ok → broken edit → Refresh recipe → invalid, last good kept → push webhook → new recipe
 bun .claude/skills/verify/checks/recipe-setup.ts  # recipe repos → job runs setup before turn 1 (marker in the sandbox) → failing setup fails the job with step and log → Inbox → rebuild-check
 bun .claude/skills/verify/checks/recipe-checks.ts # recipe with checks + secret → turn ends → runChecks at the scratch head gets no secret, the failed check names it → Also available to recipe checks → second job's checks get it → Recipe checks panel, timeline row and board line, the printed value [redacted] → chk sandbox gone → rebuild-check

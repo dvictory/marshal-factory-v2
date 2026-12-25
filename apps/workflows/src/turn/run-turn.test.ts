@@ -110,7 +110,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         FACTORY_WORKSPACE_ROOT: `${api.root}/workspace`,
         FACTORY_CREDS_ROOT: `${api.root}/factory/creds`,
       },
-      llm: { baseUrl: "https://factory.test/api/llm", tokenFor: (turn) => llmTurnToken(LLM_KEY, turn), openCallWaitMs: 0 },
+      llm: { baseUrl: "https://factory.test/api/llm", tokenFor: (turn) => llmTurnToken(LLM_KEY, turn), openCallWaitMs: 0, serverKey: async () => true },
       connections: connectionStore(pg.db, LLM_KEY),
       repoSecrets: (repo) => unsealRepoSecrets(pg.db, LLM_KEY, repo),
       driver: { bundle, root: `${api.root}/factory`, credsRoot: `${api.root}/factory/creds` },
@@ -1336,6 +1336,24 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         expect(api.created.length - created, "no sandbox").toBe(0);
         const [job] = await pg.db.select().from(schema.jobs).where(eq(schema.jobs.id, s.claimed.job));
         expect(job).toMatchObject({ harness: "grok", stage: "failed", stageEventId: `turn_failed:${s.claimed.turn}` });
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a Claude job with no connection and no server key ends not_connected with no sandbox, and runs once Claude is connected",
+      async () => {
+        await deleteConnection(pg.db, "claude");
+        const llm = { baseUrl: "https://factory.test/api/llm", tokenFor: (turn: TurnId) => llmTurnToken(LLM_KEY, turn), openCallWaitMs: 0, serverKey: async () => false };
+        const refused = await scenario({ llm });
+        const created = api.created.length;
+        expect((await runTurn(refused.deps, refused.claimed.turn, run("trn-nk"))).outcome).toBe("failed_not_connected");
+        expect(api.created.length - created, "no sandbox").toBe(0);
+
+        await saveConnection(pg.db, LLM_KEY, "claude", { method: "api_key", apiKey: "sk-ant-api03-test-000000000000" }, actorOf("owner"));
+        const connected = await scenario({ llm });
+        expect((await runTurn(connected.deps, connected.claimed.turn, run("trn-ck"))).outcome).toBe("done");
+        await deleteConnection(pg.db, "claude");
       },
       TIMEOUT,
     );

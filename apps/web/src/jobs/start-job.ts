@@ -1,8 +1,9 @@
 import { HARNESS_IDS, HARNESSES, type HarnessId, offersModel, type Principal, RepoFullName, turnCredentialSource } from "@factory/core";
-import { connectionMethod, type Db } from "@factory/db";
+import { connectionMethod, type Db, listConnections } from "@factory/db";
 import { TASK_MAX } from "@factory/events";
 import { intake, type IntakeDeps, type IntakeRefusal, type IntakeResult, uuidOf } from "@factory/sources";
 import { z } from "zod";
+import { serverKey } from "../services";
 
 export const NewJobForm = z
   .object({
@@ -19,11 +20,17 @@ export const NewJobForm = z
 export type NewJobForm = z.infer<typeof NewJobForm>;
 
 /** A turn on a harness with no credential ends `failed_not_connected`, so nothing may start on one or make it a default. */
-export const harnessConnected = async (db: Db, harness: HarnessId): Promise<boolean> => turnCredentialSource(harness, await connectionMethod(db, harness), null) !== null;
+export const harnessConnected = async (db: Db, harness: HarnessId): Promise<boolean> => turnCredentialSource(harness, await connectionMethod(db, harness), null, serverKey() !== null) !== null;
+
+/** The harnesses a job can start on, for the pages that offer them. */
+export async function connectedHarnesses(db: Db): Promise<HarnessId[]> {
+  const methods = new Map((await listConnections(db)).map((row) => [row.provider, row.method]));
+  return HARNESS_IDS.filter((id) => turnCredentialSource(id, methods.get(id) ?? null, null, serverKey() !== null) !== null);
+}
 
 export async function notConnected(db: Db, form: NewJobForm): Promise<string | null> {
   if (form.harness === undefined || (await harnessConnected(db, form.harness))) return null;
-  return `${HARNESSES[form.harness].label} is not connected. Connect it on the Connect page first.`;
+  return `${HARNESSES[form.harness].label} is not connected. Connect it under Settings, Harnesses first.`;
 }
 
 /** The refusal for a default harness with no credential, which every job from an issue would fail on. */

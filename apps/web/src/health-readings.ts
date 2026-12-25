@@ -2,7 +2,7 @@ import { baseSnapshotPhase, type HealthReadings, type HookReading, ingressOf, is
 import { connectedSources, deliveriesBySource, latestLogins, listConnections, listRepos, newestBaseSnapshotOverview, type Queryable, readHeartbeats, warmSnapshotOverviews } from "@factory/db";
 import { storedApp } from "./github/app";
 import { readHookState } from "./github/hook-state";
-import { db } from "./services";
+import { db, serverKey } from "./services";
 import { webhookOrigin } from "./webhook-origin";
 
 async function sourcesWithReceiver(q: Queryable): Promise<Source[]> {
@@ -59,7 +59,7 @@ export async function healthReadings(now: Date, { askGitHub }: { askGitHub: bool
     sources: [...delivered, ...quiet],
     hook,
     connections: connections.map((c) => ({ provider: c.provider, method: c.method, updatedAt: c.updatedAt, login: isLoginProviderId(c.provider) ? (loginOf.get(c.provider) ?? null) : null })),
-    serverKey: Boolean(process.env.ANTHROPIC_API_KEY),
+    serverKey: serverKey() !== null,
     tick: beats.tick,
     cron: beats.cron,
     sweep: beats.sweep,

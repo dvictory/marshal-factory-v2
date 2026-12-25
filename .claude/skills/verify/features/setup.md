@@ -55,4 +55,4 @@ The check reads every step's `data-state` at each stage and compares the whole m
 ## Gotchas
 
 - The GitHub App, the webhook secret and the failed base snapshot are seeded rows, because the local factory has no GitHub and no `buildBaseSnapshot` task. Report those states as proven from seeded rows. The App's installation itself is not stored anywhere, so the page counts the stored webhook secret as the step's proof.
-- The `provider` step without `ANTHROPIC_API_KEY` is covered by `packages/core/src/setup.test.ts` only, because `up.sh` always sets the key.
+- The `provider` step without `ANTHROPIC_API_KEY` is covered by `packages/core/src/setup.test.ts` only, because `up.sh` sets the key unless `VERIFY_SERVER_KEY` is empty.
