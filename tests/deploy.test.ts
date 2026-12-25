@@ -1,6 +1,9 @@
 import { claimLimits } from "../apps/workflows/src/queue/limits";
+import { linearWebhookUrl } from "../apps/workflows/src/sources/connect-linear";
 import { ingressOf } from "@factory/core";
+import { WEBHOOK_PATH } from "@factory/github";
 import { egressGatewayConfig, incusConfig } from "@factory/sandbox";
+import { SLACK_PATHS } from "@factory/sources";
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,4 +67,15 @@ test("Postgres admits every connection the shipped worker cap can open", () => {
   const allowed = Number(/^max_connections = (\d+)$/m.exec(read("deploy/postgres/factory.conf"))?.[1]);
   const { running } = claimLimits(templates["worker.env"]!);
   expect(allowed).toBeGreaterThanOrEqual(running * 5 + 20);
+});
+
+test("the tunnel serves every route a webhook calls and nothing else", () => {
+  const config = read("deploy/tunnel/config.yml.example");
+  const served = new RegExp(/^ {4}path: (.+)$/m.exec(config)![1]!);
+  for (const path of [WEBHOOK_PATH, new URL(linearWebhookUrl("https://hooks.example")).pathname, SLACK_PATHS.commands, SLACK_PATHS.interactions]) {
+    expect(served.test(path), path).toBe(true);
+    expect(existsSync(join(ROOT, "apps/web/src/app", path, "route.ts")), path).toBe(true);
+  }
+  for (const path of ["/", "/sign-in", "/api/health", "/api/auth/callback/github", "/api/llm/v1/messages", "/api/github/webhook/", "/api/github/webhook/x", "/x/api/github/webhook", SLACK_PATHS.linkCallback]) expect(served.test(path), path).toBe(false);
+  expect(config.trim().split("\n").at(-1), "the last rule answers whatever no other rule took").toBe("  - service: http_status:404");
 });

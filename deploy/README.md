@@ -8,6 +8,7 @@ This guide installs the whole factory on one Ubuntu 24.04 machine: the dashboard
 | `factory-worker` | Takes tasks from the queue in Postgres and runs each attempt in a process of its own. Once a minute it suspends idle sandboxes and deletes expired ones. |
 | `factory-egress` | The only way out of a sandbox. Listens on ports 80 and 443 of the sandbox bridge and forwards the hosts each sandbox's policy allows. |
 | `factory-reconcile.timer` | Runs one reconcile tick a minute. |
+| `factory-tunnel` | Optional. Lets GitHub, Linear and Slack call the factory through Cloudflare. See [Webhooks](#webhooks). |
 
 ## What you need
 
@@ -112,7 +113,7 @@ Then fill in the empty values:
 | | `FACTORY_OWNER_GITHUB_LOGIN`: your GitHub login. Only this account can sign in as the owner. |
 | | `ANTHROPIC_API_KEY`: optional. Leave it empty if you connect Claude on the dashboard or use another agent. |
 
-Passkeys work only over HTTPS or on `localhost`, because browsers require it. See [HTTPS and webhooks](#https-and-webhooks).
+Passkeys work only over HTTPS or on `localhost`, because browsers require it. [Tailscale](https://tailscale.com/kb/1312/serve) gives a private host an HTTPS name: `sudo tailscale serve --bg --https=10443 http://127.0.0.1:3000`. For a public one, see [Webhooks](#webhooks).
 
 ### 6. Start it
 
@@ -124,18 +125,70 @@ curl -s http://127.0.0.1:3000/api/health
 
 Open the dashboard, sign in, and follow **Setup**. It walks you through backing up the encryption key, the GitHub App, a harness, the base snapshot and the first repository.
 
-## HTTPS and webhooks
+## Webhooks
 
-The factory polls by default (`FACTORY_INGRESS=poll`). Every 5 minutes it reads labeled GitHub and Linear issues, and it reads each open pull request on its own schedule. No inbound port has to be open to the internet. An event can take up to 5 minutes to reach the factory.
+The factory polls by default (`FACTORY_INGRESS=poll`). Every 5 minutes it reads labeled GitHub and Linear issues, and it reads each open pull request on its own schedule. No inbound port has to be open to the internet, and these work late or not at all:
 
-To hear about events at once, put the dashboard behind a reverse proxy with a public HTTPS name:
+- A new issue or a reply takes up to 5 minutes to arrive, and a review or merge on a pull request that waits for you up to an hour.
+- A push to `main` does not refresh the repo's recipe and warm snapshot until someone presses **Refresh recipe**.
+- Adding the label to a failed Linear issue again does not retry it.
+- Slack's commands and buttons do nothing, because they are calls Slack makes.
+
+Webhooks fix all four. Set them up before you create the GitHub App, because an App made while polling has no webhook.
+
+### Through a tunnel, with a private dashboard
+
+A [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/) publishes only the four webhook routes. The host opens no port, and every other path gets a 404 at the tunnel. You need a domain on Cloudflare. Cloudflare decrypts the traffic, so it can read what GitHub, Linear and Slack send.
+
+1. Install `cloudflared` and log in. The login opens a page where you pick the domain:
+
+   ```sh
+   curl -fsSLO https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+   sudo dpkg -i cloudflared-linux-amd64.deb
+   cloudflared tunnel login
+   ```
+
+2. Create the tunnel and its DNS name. `create` prints the tunnel's id:
+
+   ```sh
+   sudo install -d -m 0700 /etc/marshal-factory/tunnel
+   cloudflared tunnel create marshal-factory
+   cloudflared tunnel route dns marshal-factory factory-hooks.example.com
+   sudo install -m 0600 ~/.cloudflared/<tunnel id>.json /etc/marshal-factory/tunnel/credentials.json
+   sudo install -m 0600 deploy/tunnel/config.yml.example /etc/marshal-factory/tunnel/config.yml
+   ```
+
+3. Put the tunnel's id and your hostname in `/etc/marshal-factory/tunnel/config.yml`, then start it:
+
+   ```sh
+   sudo install -m 0644 deploy/tunnel/factory-tunnel.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now factory-tunnel
+   ```
+
+4. In `factory.env`, set `FACTORY_WEBHOOK_URL=https://factory-hooks.example.com` and `FACTORY_INGRESS=webhook`. Leave `FACTORY_PUBLIC_URL` as the dashboard's private address. Then `sudo systemctl restart factory-web factory-worker`.
+5. Check it from anywhere. An unsigned call to a webhook route is refused by the factory (401, or 503 while no GitHub App exists), and any other path is a 404:
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST https://factory-hooks.example.com/api/github/webhook
+   curl -s -o /dev/null -w '%{http_code}\n' https://factory-hooks.example.com/
+   ```
+
+Then delete `~/.cloudflared`. The login file in it can change the domain's tunnels and DNS, and the running tunnel does not use it. If GitHub's deliveries get a 403, Cloudflare's **Bot Fight Mode** may be challenging them. No rule can exempt a path on the free plan, so turn it off for the domain.
+
+### Through a reverse proxy, with a public dashboard
 
 1. Copy [proxy/Caddyfile.example](proxy/Caddyfile.example), and set the name and the host's own address in it. The proxy must bind that address, not `0.0.0.0`, because `factory-egress` holds ports 80 and 443 of the sandbox bridge.
-2. In `factory.env`, set `FACTORY_PUBLIC_URL` to the HTTPS URL and `FACTORY_INGRESS=webhook`. Update both URLs of the OAuth app.
+2. In `factory.env`, set `FACTORY_PUBLIC_URL` to the HTTPS URL and `FACTORY_INGRESS=webhook`. Leave `FACTORY_WEBHOOK_URL` empty. Update both URLs of the OAuth app.
 3. `sudo systemctl restart factory-web factory-worker`.
-4. Open **Setup › GitHub App** and follow its Webhook card: an App made while polling has no webhook, so set its URL and tick **Active** and the events in the App's settings, then press **Reset webhook**. On **Setup › Linear**, press **Check again**.
 
-The poll keeps running beside webhooks and picks up any that were missed. Slack needs webhooks, because its commands and buttons are calls Slack makes.
+### If GitHub, Linear or Slack is already connected
+
+- **GitHub:** open **Setup › GitHub App** and follow its Webhook card. An App made while polling needs its webhook URL set and **Active** and the events ticked in the App's settings. Then press **Reset webhook**.
+- **Linear:** on **Setup › Linear**, press **Check again**.
+- **Slack:** paste the manifest from **Setup › Slack** into the Slack app's **App Manifest** page.
+
+The poll keeps running beside webhooks and picks up any that were missed, because GitHub does not send a failed delivery again by itself.
 
 ## Size it
 

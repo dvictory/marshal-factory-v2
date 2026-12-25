@@ -7,14 +7,14 @@ export const SETUP_PATH = "/setup/github-app";
 export const CALLBACK_PATH = `${SETUP_PATH}/callback`;
 export const WEBHOOK_PATH = "/api/github/webhook";
 
-export const webhookUrl = (publicUrl: string) => new URL(WEBHOOK_PATH, publicUrl).toString();
+export const webhookUrl = (webhookOrigin: string) => new URL(WEBHOOK_PATH, webhookOrigin).toString();
 
 /** What the operator does first on an App created without a webhook: no API creates the hook. */
-export const noHookStep = (slug: string, publicUrl: string) =>
-  `The App has no webhook yet. In the App's settings (https://github.com/settings/apps/${encodeURIComponent(slug)}) set the Webhook URL to ${webhookUrl(publicUrl)}, tick Active, save, then press Reset webhook on the GitHub App setup page.`;
+export const noHookStep = (slug: string, webhookOrigin: string) =>
+  `The App has no webhook yet. In the App's settings (https://github.com/settings/apps/${encodeURIComponent(slug)}) set the Webhook URL to ${webhookUrl(webhookOrigin)}, tick Active, save, then press Reset webhook on the GitHub App setup page.`;
 
-/** Without a webhook the App subscribes to nothing, so GitHub accepts an address it cannot reach. The factory then polls. */
-export function appManifest(baseUrl: string, suffix: string, { webhook }: { webhook: boolean }) {
+/** With no `webhookOrigin` the App subscribes to nothing, so GitHub accepts an address it cannot reach. The factory then polls. */
+export function appManifest(baseUrl: string, suffix: string, { webhookOrigin }: { webhookOrigin: string | null }) {
   const origin = new URL(baseUrl).origin;
   return {
     name: `Marshal Factory ${suffix}`,
@@ -24,7 +24,7 @@ export function appManifest(baseUrl: string, suffix: string, { webhook }: { webh
     setup_on_update: true,
     public: false,
     default_permissions: REQUIRED_APP_CONFIG.permissions,
-    ...(webhook ? { default_events: REQUIRED_APP_CONFIG.events, hook_attributes: { url: `${origin}${WEBHOOK_PATH}`, active: true } } : {}),
+    ...(webhookOrigin ? { default_events: REQUIRED_APP_CONFIG.events, hook_attributes: { url: webhookUrl(webhookOrigin), active: true } } : {}),
   } as const;
 }
 

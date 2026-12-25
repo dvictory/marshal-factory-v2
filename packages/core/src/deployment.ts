@@ -13,9 +13,12 @@ export function publicUrlOf(env: Env): string {
  */
 export const llmUrlOf = (env: Env): string => env.FACTORY_LLM_URL || new URL("/api/llm", publicUrlOf(env)).toString();
 
+/** Where GitHub, Linear and Slack call the factory, when only its webhook routes are on the internet. The dashboard's own URL otherwise. */
+export const webhookOriginOf = (env: Env, publicUrl: string = publicUrlOf(env)): string => new URL(env.FACTORY_WEBHOOK_URL || publicUrl).origin;
+
 /**
  * How new work gets in. `poll` needs no address the internet can reach: `pollSources` reads each source every few minutes,
- * and no webhook is asked for. `webhook` also has GitHub and Linear call the dashboard, for a host behind a public proxy.
+ * and no webhook is asked for. `webhook` also has GitHub and Linear call `webhookOriginOf`, which the internet must then reach.
  */
 export type Ingress = "poll" | "webhook";
 

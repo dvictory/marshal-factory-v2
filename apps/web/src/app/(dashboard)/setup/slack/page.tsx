@@ -1,7 +1,7 @@
 import { ingressOf } from "@factory/core";
 import { SLACK_SYNC } from "@factory/core";
 import { type SlackDeliveryHealth, type SlackDestination, slackDeliveryHealth, slackDestination, sourceConfig, type SourceConnectionInfo } from "@factory/db";
-import { SLACK_PATHS, slackManifest } from "@factory/sources";
+import { slackManifest } from "@factory/sources";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ConnectionCard, ConnectionHeader, type ConnectionTone } from "@/components/kit/connection";
@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { authConfig } from "../../../../auth";
 import { requireCan } from "../../../../principal";
 import { db } from "../../../../services";
+import { webhookOrigin } from "../../../../webhook-origin";
 import { pageTitle } from "@/lib/page-title";
 
 export const metadata = pageTitle("Slack", "Setup");
@@ -36,8 +37,8 @@ export default async function SlackSetup() {
   const database = db().db;
   const connection = await sourceConfig(database, "slack");
   const [destination, health] = connection?.state === "connected" ? await Promise.all([slackDestination(database, connection.config), slackDeliveryHealth(database)]) : [null, null];
-  const base = authConfig(process.env).baseURL;
-  const manifest = JSON.stringify(slackManifest(base), null, 2);
+  const called = webhookOrigin();
+  const manifest = JSON.stringify(slackManifest(authConfig(process.env).baseURL, called), null, 2);
   const state = STATE[connection?.state ?? "none"];
   return (
     <Page
@@ -57,7 +58,7 @@ export default async function SlackSetup() {
       </p>
       {ingressOf(process.env) === "poll" ? (
         <p className="text-pretty text-sm" data-slack-ingress="poll">
-          This factory accepts no calls from the internet, so it can send Slack messages but <code className="font-mono text-[13px]">/factory</code> and message buttons do not work. They need the dashboard behind a public address and{" "}
+          This factory accepts no calls from the internet, so it can send Slack messages but <code className="font-mono text-[13px]">/factory</code> and message buttons do not work. They need a public address in <code className="font-mono text-[13px]">FACTORY_WEBHOOK_URL</code> and{" "}
           <code className="font-mono text-[13px]">FACTORY_INGRESS=webhook</code>.
         </p>
       ) : null}
@@ -71,7 +72,7 @@ export default async function SlackSetup() {
             <a className={link} href="https://api.slack.com/apps?new_app=1">
               api.slack.com/apps
             </a>
-            , choose <em>From a manifest</em>, pick the workspace and paste this. It points Slack at {new URL(SLACK_PATHS.commands, base).host}. Then click <em>Install to Workspace</em>.
+            , choose <em>From a manifest</em>, pick the workspace and paste this. It points Slack at {new URL(called).host}. Then click <em>Install to Workspace</em>.
           </>
         }
       >

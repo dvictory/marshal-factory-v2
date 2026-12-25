@@ -1,9 +1,9 @@
 import { baseSnapshotPhase, type HealthReadings, type HookReading, ingressOf, isLoginProviderId, loginStateAt, type Source, type SourceReading } from "@factory/core";
 import { connectedSources, deliveriesBySource, latestLogins, listConnections, listRepos, newestBaseSnapshotOverview, type Queryable, readHeartbeats, warmSnapshotOverviews } from "@factory/db";
-import { authConfig } from "./auth";
 import { storedApp } from "./github/app";
 import { readHookState } from "./github/hook-state";
 import { db } from "./services";
+import { webhookOrigin } from "./webhook-origin";
 
 async function sourcesWithReceiver(q: Queryable): Promise<Source[]> {
   return ["github", ...(await connectedSources(q))];
@@ -15,7 +15,7 @@ async function askHook(signal: AbortSignal): Promise<HookReading> {
     const app = await storedApp();
     if (!app) return "no_app";
     if (ingressOf(process.env) === "poll") return "not_asked";
-    return (await readHookState(app, new URL(authConfig(process.env).baseURL).origin, signal)).kind;
+    return (await readHookState(app, webhookOrigin(), signal)).kind;
   } catch {
     return "unknown";
   }

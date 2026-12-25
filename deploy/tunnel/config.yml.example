@@ -1,0 +1,8 @@
+# Copy to /etc/marshal-factory/tunnel/config.yml. It puts the four webhook routes on the internet and nothing else:
+# every other path gets a 404 from cloudflared and never reaches the dashboard.
+tunnel: 00000000-0000-0000-0000-000000000000
+ingress:
+  - hostname: factory-hooks.example.com
+    path: ^/api/(github/webhook|linear/webhook|slack/commands|slack/interactions)$
+    service: http://127.0.0.1:3000
+  - service: http_status:404

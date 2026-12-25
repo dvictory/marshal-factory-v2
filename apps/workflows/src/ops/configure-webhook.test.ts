@@ -22,7 +22,7 @@ describeDb("configureWebhook", () => {
 
   test("seals a new secret, points the App's hook at the factory with it, and reports the URL GitHub stored", async () => {
     const github = new FakeGitHub();
-    const deps = { db: pg.db, keys, publicUrl: "https://factory.example/ignored/path", fetch: github.fetch };
+    const deps = { db: pg.db, keys, webhookOrigin: "https://factory.example/ignored/path", fetch: github.fetch };
     await expect(configureWebhook(deps)).rejects.toThrow(/no GitHub App/);
     expect(github.writes(), "nothing reaches GitHub without an App").toEqual([]);
 
@@ -56,7 +56,7 @@ describeDb("configureWebhook", () => {
     await pg.db.delete(schema.githubApp);
     await saveGitHubApp(pg.db, keys, { appId: Number(github.appId), slug: github.slug, htmlUrl: "https://github.com/apps/x", ownerLogin: "ski043", clientId: "Iv1.x" }, { clientSecret: "c", webhookSecret: null, privateKey: github.privateKey });
     github.hookConfig = { url: "https://factory.example/api/github/webhook", content_type: "json", secret: null, insecure_ssl: "0" };
-    const deps = { db: pg.db, keys, publicUrl: "https://factory.example", fetch: slowFirst };
+    const deps = { db: pg.db, keys, webhookOrigin: "https://factory.example", fetch: slowFirst };
 
     const first = configureWebhook(deps);
     await firstPatch;
@@ -71,7 +71,7 @@ describeDb("configureWebhook", () => {
     const github = new FakeGitHub();
     await pg.db.delete(schema.githubApp);
     await saveGitHubApp(pg.db, keys, { appId: Number(github.appId), slug: github.slug, htmlUrl: "https://github.com/apps/x", ownerLogin: "ski043", clientId: "Iv1.x" }, { clientSecret: "c", webhookSecret: null, privateKey: github.privateKey });
-    const deps = { db: pg.db, keys, publicUrl: "https://factory.example", fetch: github.fetch };
+    const deps = { db: pg.db, keys, webhookOrigin: "https://factory.example", fetch: github.fetch };
 
     expect(await configureWebhook(deps)).toEqual({
       kind: "no_hook",
@@ -94,7 +94,7 @@ describeDb("configureWebhook", () => {
     const github = new FakeGitHub();
     await pg.db.delete(schema.githubApp);
     await saveGitHubApp(pg.db, keys, { appId: Number(github.appId), slug: github.slug, htmlUrl: "https://github.com/apps/x", ownerLogin: "ski043", clientId: "Iv1.x" }, { clientSecret: "c", webhookSecret: null, privateKey: github.privateKey });
-    const deps = { db: pg.db, keys, publicUrl: "https://factory.example", fetch: github.fetch };
+    const deps = { db: pg.db, keys, webhookOrigin: "https://factory.example", fetch: github.fetch };
     const [missing, configured, failed, unseen] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
 
     await configureWebhook(deps, { requestId: missing });

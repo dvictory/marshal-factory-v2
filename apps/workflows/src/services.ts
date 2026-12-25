@@ -1,4 +1,4 @@
-import { BRIEF_SCHEMA_WAIT_MS, HARNESSES, JOB_LIMITS, ingressOf, keptSandboxMs, LLM_TOKEN_PATTERN, llmUrlOf, type ProviderId, publicUrlOf, retentionPolicy, type RepoFullName, schemaWaitMs, type TaskStarter, type TurnId } from "@factory/core";
+import { BRIEF_SCHEMA_WAIT_MS, HARNESSES, JOB_LIMITS, ingressOf, keptSandboxMs, LLM_TOKEN_PATTERN, llmUrlOf, type ProviderId, publicUrlOf, retentionPolicy, type RepoFullName, schemaWaitMs, type TaskStarter, type TurnId, webhookOriginOf } from "@factory/core";
 import {
   awaitSchema,
   connectionMethod,
@@ -297,7 +297,7 @@ export async function withConfigureWebhookDeps<T>(run: (deps: ConfigureWebhookDe
   required(env, "DATABASE_URL", "FACTORY_PUBLIC_URL", "FACTORY_ENCRYPTION_KEY");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 2, schemaWaitMs("configureWebhook"));
   try {
-    return await run({ db: database.db, keys: sealingKeysFrom(env), publicUrl: publicUrlOf(env) });
+    return await run({ db: database.db, keys: sealingKeysFrom(env), webhookOrigin: webhookOriginOf(env) });
   } finally {
     await database.end();
   }
@@ -307,7 +307,7 @@ export async function withConnectLinearDeps<T>(run: (deps: ConnectLinearDeps) =>
   required(env, "DATABASE_URL", "FACTORY_PUBLIC_URL", "FACTORY_ENCRYPTION_KEY");
   const database = await openCurrentDatabase(env.DATABASE_URL as string, 1, schemaWaitMs("connectLinear"));
   try {
-    return await run({ db: database.db, keys: sealingKeysFrom(env), webhookOrigin: ingressOf(env) === "webhook" ? publicUrlOf(env) : null, endpoint: linearEndpoint(env) });
+    return await run({ db: database.db, keys: sealingKeysFrom(env), webhookOrigin: ingressOf(env) === "webhook" ? webhookOriginOf(env) : null, endpoint: linearEndpoint(env) });
   } finally {
     await database.end();
   }
