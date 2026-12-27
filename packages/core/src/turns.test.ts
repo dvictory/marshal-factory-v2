@@ -63,6 +63,7 @@ describe("turn outcomes", () => {
       attempt: AttemptNumber.parse(1),
       attemptVersion: 3,
       sandbox: { state: "attached", name: "fx-a", sandboxId: SandboxId.parse("sbx-abc"), credential: null },
+      baseBranch: "main",
       workspace: { path: "/workspace/D1", baseSha: "a".repeat(40) },
       setup: { state: "none" },
       turn: {

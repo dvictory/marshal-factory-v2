@@ -375,6 +375,11 @@ describe("the report socket and report-mcp", () => {
     };
 
     expect((await requestPr()).isError, "main's own broken recipe does not block the work").toBeUndefined();
+    git("update-ref", "refs/remotes/origin/develop", "HEAD");
+    git("update-ref", "-d", "refs/remotes/origin/main");
+    expect((await requestPr()).isError, "no base ref to compare with").toBe(true);
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
+    expect((await requestPr()).isError, "origin/HEAD names the branch an attempt off main works from").toBeUndefined();
 
     writeFileSync(recipeFile, JSON.stringify({ setup: [""], checks: {} }));
     const before = logLines(turnPaths).length;

@@ -74,7 +74,7 @@ export function onboardingTask(repo: RepoFullName): string {
     "   - runtimes: optional. node, bun or python, each pinned as a version number such as 22 or 3.12.",
     "   - system: optional. apt package names the setup needs.",
     "   - setup: required. Shell commands that install dependencies, in order. An empty list is allowed.",
-    `   - checks: required. Each of ${CHECKS.join(", ")} is optional and is one shell command. Name only checks that pass on main.`,
+    `   - checks: required. Each of ${CHECKS.join(", ")} is optional and is one shell command. Name only checks that pass on the commit you started from.`,
     "   - env: optional. Environment variables setup or checks need, as { name, purpose, required }. Never write a value, and never read or write .env files: the owner saves values on the dashboard.",
     "   - hosts: optional. Extra lowercase domains setup or checks must reach, such as a private registry. No scheme, port, wildcard or IP address.",
     `   - warmKey: optional. Globs of the files whose change makes the factory rebuild its warm snapshot. Leave it out when the lockfiles cover it; the default is ${DEFAULT_WARM_KEY.slice(0, 3).join(", ")} and the other common lockfiles.`,

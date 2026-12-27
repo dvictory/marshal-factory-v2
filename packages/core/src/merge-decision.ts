@@ -23,7 +23,7 @@ export type MergeMethod = (typeof MERGE_METHODS)[number];
 export const MERGE_METHOD: MergeMethod = "squash";
 
 export const FOREIGN_HEAD = "The branch has commits the factory did not make.";
-export const NOT_FACTORY_PR = "The PR is not the factory's own PR against main.";
+export const notFactoryPr = (baseBranch: string) => `The PR is not the factory's own PR against ${baseBranch}.`;
 export const NO_CI = "No CI ran on this repo. A human must review.";
 export const DRAFT = "The PR is a draft.";
 export const ONBOARDING_REVIEW = "The pull request adds the repo's recipe; the owner reviews every recipe PR.";
@@ -41,6 +41,8 @@ const TRUSTED = [".github/**", RECIPE_PATH];
 
 export interface MergeInput {
   pr: Pick<PrSnapshot, "headSha" | "draft" | "mergeable" | "checks" | "bugbot" | "baseRef" | "author" | "reviews" | "files" | "filesTruncated">;
+  /** The branch the attempt was cloned from, the only one its PR may merge into. */
+  baseBranch: string;
   headOwned: boolean;
   assessment: MergeAssessment | null;
   limits: readonly string[];
@@ -80,11 +82,11 @@ function onboardingScopeOf(pr: Pick<PrSnapshot, "files" | "filesTruncated">): st
   return recipe?.status !== "added" ? [`The onboarding pull request must add ${RECIPE_PATH}, and GitHub does not list it as added.`] : [];
 }
 
-export function factBlockers(input: Pick<MergeInput, "pr" | "headOwned" | "purpose">): string[] {
+export function factBlockers(input: Pick<MergeInput, "pr" | "baseBranch" | "headOwned" | "purpose">): string[] {
   const { pr } = input;
   const blockers: string[] = [];
   if (!input.headOwned) blockers.push(FOREIGN_HEAD);
-  if (pr.baseRef !== "main" || !pr.author.endsWith("[bot]")) blockers.push(NOT_FACTORY_PR);
+  if (pr.baseRef !== input.baseBranch || !pr.author.endsWith("[bot]")) blockers.push(notFactoryPr(input.baseBranch));
   if (pr.mergeable === "conflicting") blockers.push("The pull request conflicts with its base branch.");
   if (pr.mergeable === "unknown") blockers.push(MERGEABILITY_UNKNOWN);
   if (pr.checks.kind === "missing_permission") blockers.push(`${missingPermissionText(pr.checks)}.`);

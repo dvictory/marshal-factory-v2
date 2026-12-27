@@ -88,7 +88,7 @@ describeDb("reconcile against Postgres", () => {
   }
 
   const attached: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-reconcile", recipeHash: null },
+    { kind: "sandbox_reserved", name: "fx-reconcile", recipeHash: null, baseBranch: "main" },
     { kind: "sandbox_attached", name: "fx-reconcile", sandboxId, snapshotId: SnapshotId.parse("snp-reconcile1"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/reconcile", baseSha: "f".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
@@ -269,7 +269,7 @@ describeDb("reconcile against Postgres", () => {
     await reconcile(later.deps, { at: at.toISOString() });
     expect(reads(later.starts), "the next minute repeats the key, so the queue returns the run already started").toEqual([`syncRepo:${web}:reconcile:${window}`]);
 
-    await recordRecipeRead(pg.db, web, "f".repeat(40), { kind: "none" }, at, null);
+    await recordRecipeRead(pg.db, web, { branch: "main", mainSha: "f".repeat(40) }, { kind: "none" }, at, null);
     const read = world(() => at);
     expect((await reconcile(read.deps, { at: at.toISOString() })).recipes).toEqual({ unread: 0, started: 0 });
     await pg.db.delete(schema.repoRecipes);
@@ -294,7 +294,7 @@ describeDb("reconcile against Postgres", () => {
     const at = new Date("2026-12-07T12:03:00Z");
     const w = world(() => at);
     const warm = () => w.starts.filter((s) => s.task === "buildWarmSnapshot").map((s) => s.key);
-    await recordRecipeRead(pg.db, web, "f".repeat(40), { kind: "ok", recipe: { setup: ["true"], checks: {} } }, at, "a".repeat(64));
+    await recordRecipeRead(pg.db, web, { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe: { setup: ["true"], checks: {} } }, at, "a".repeat(64));
     expect((await reconcile(w.deps, { at: at.toISOString() })).warm, "no base is ready, so no warm build can start").toEqual({ abandoned: 0, deleted: 0, repos: 1, started: 0 });
 
     await seedReadyBaseSnapshot(pg, w.target.provisionHash, w.target.groupId, "snp-reconcilebase");
@@ -416,7 +416,7 @@ describeDb("reconcile against Postgres", () => {
 
   test("a stop that cancelled runTurn between create and sandbox.attached leaves no sandbox past the next sweep", async () => {
     const c = await claim().then(started);
-    await record(c.turn, [{ kind: "sandbox_reserved", name: sandboxNameOf(c.job, c.attempt), recipeHash: null }, { kind: "turn_ended", outcome: "cancelled", lastSeq: 0, costUsd: null }]);
+    await record(c.turn, [{ kind: "sandbox_reserved", name: sandboxNameOf(c.job, c.attempt), recipeHash: null, baseBranch: "main" }, { kind: "turn_ended", outcome: "cancelled", lastSeq: 0, costUsd: null }]);
     expect((await pg.db.select({ stage: schema.jobs.stage }).from(schema.jobs).where(eq(schema.jobs.id, c.job)))[0]?.stage).toBe("failed");
     const w = world(() => new Date());
     const created = await w.sandboxes.create({ name: sandboxNameOf(c.job, c.attempt), groupId: SandboxGroupId.parse(FAKE_DEFAULT_GROUP), source: { kind: "base-image" }, networkPolicy: { type: "allow-all" } });

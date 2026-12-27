@@ -1,5 +1,5 @@
-import { actorOf, BaseSnapshotBuildId, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
-import { admitLlmCall, attemptStream, type Claimed, claimJob, createDatabase, deleteConnection, type JobDraft, saveConnection, saveRepoSecret, seedRepo, unsealConnection, type Database, insertEvents, llmTurnToken, loadPrHandoff, loadTurnProgress, otherLiveJobs, readStream, readyBaseSnapshot, recipeHashOf, recordIntent, recordPrResult, recordRecipeRead, requestTurn, revivePr, schema, sealingKeysFrom, settleLlmCall, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
+import { actorOf, BaseSnapshotBuildId, DEFAULT_REPO_POLICY, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
+import { admitLlmCall, attemptStream, type Claimed, claimJob, createDatabase, deleteConnection, type JobDraft, saveConnection, saveRepoSecret, seedRepo, unsealConnection, type Database, insertEvents, llmTurnToken, loadPrHandoff, loadTurnProgress, otherLiveJobs, readStream, readyBaseSnapshot, recipeHashOf, recordIntent, recordPrResult, recordRecipeRead, requestTurn, revivePr, schema, sealingKeysFrom, setRepoPolicy, settleLlmCall, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { type DriverBundle, loadDriverBundle, spentAuth, StoredTurnInput, TurnInput, turnPaths } from "@factory/driver/host";
 import { turnRequested } from "@factory/events";
@@ -386,7 +386,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
       for (const [name, recipe] of Object.entries(RECIPES)) {
         const repo = repoOf(name as keyof typeof RECIPES);
         await seedRepo(pg.db, repo);
-        await recordRecipeRead(pg.db, repo, "f".repeat(40), { kind: "ok", recipe }, new Date(), null);
+        await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe }, new Date(), null);
       }
       const owner = actorOf("owner1");
       await saveRepoSecret(pg.db, LLM_KEY, { repo: repoOf("secret"), name: "API_TOKEN", value: SECRETS.token, by: owner, requestId: randomUUID() });
@@ -436,6 +436,25 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         expect(facts.find((e) => e.type === "workspace.set_up")?.payload).toEqual({ ok: true });
         expect((await setupRuns(s)).map((dir) => realpathSync(dir)), "setup ran once, in the job's checkout").toEqual([realpathSync(await workspaceOf(s))]);
         expect(spawns(s)).toBe(1);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a job claimed right after the default branch changed waits for that branch's recipe, then pins both",
+      async () => {
+        const repo = RepoFullName.parse("acme/setup-moved");
+        await seedRepo(pg.db, repo);
+        await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe: RECIPES.fails }, new Date(), null);
+        await setRepoPolicy(pg.db, { repo, next: { ...DEFAULT_REPO_POLICY, defaultBranch: "develop" }, by: actorOf("owner1"), requestId: randomUUID() });
+        const s = await scenario({}, { claim: { repo } });
+        await expect(runTurn(s.deps, s.claimed.turn, run("trn-early"))).rejects.toThrow("the recipe of acme/setup-moved is not read on develop yet");
+        expect((await attemptFacts(s)).map((e) => e.type), "nothing is pinned to the old branch").toEqual(["attempt.started", "turn.requested"]);
+        await recordRecipeRead(pg.db, repo, { branch: "develop", mainSha: "e".repeat(40) }, { kind: "ok", recipe: RECIPES.ok }, new Date(), null);
+        expect((await runTurn(s.deps, s.claimed.turn, run("trn-later"))).outcome).toBe("done");
+        expect((await attemptFacts(s)).find((e) => e.type === "sandbox.reserved")?.payload).toMatchObject({ base_branch: "develop", recipe_hash: recipeHashOf(RECIPES.ok) });
+        const [attempt] = await pg.db.select({ baseBranch: schema.attempts.baseBranch }).from(schema.attempts).where(eq(schema.attempts.job, s.claimed.job));
+        expect(attempt?.baseBranch).toBe("develop");
       },
       TIMEOUT,
     );

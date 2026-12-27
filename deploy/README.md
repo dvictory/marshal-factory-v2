@@ -130,7 +130,7 @@ Open the dashboard, sign in, and follow **Setup**. It walks you through backing 
 The factory polls by default (`FACTORY_INGRESS=poll`). Every 5 minutes it reads labeled GitHub and Linear issues, and it reads each open pull request on its own schedule. No inbound port has to be open to the internet, and these work late or not at all:
 
 - A new issue or a reply takes up to 5 minutes to arrive, and a review or merge on a pull request that waits for you up to an hour.
-- A push to `main` does not refresh the repo's recipe and warm snapshot until someone presses **Refresh recipe**.
+- A push to a repo's default branch does not refresh the repo's recipe and warm snapshot until someone presses **Refresh recipe**.
 - Adding the label to a failed Linear issue again does not retry it.
 - Slack's commands and buttons do nothing, because they are calls Slack makes.
 

@@ -58,7 +58,7 @@ function retryBlock(n: AttemptNumber, retry: RetryBrief, { withNote }: { withNot
 
 export function composeStartPrompt(job: { task: string }, brief: AttemptBrief): string {
   if (!brief.retry) return job.task;
-  const tail = [retryBlock(brief.n, brief.retry, { withNote: true }), `Start fresh from main on branch ${brief.branch}. Do not reuse attempt ${brief.retry.of}'s branch ${brief.retry.previousBranch}.`].join("\n");
+  const tail = [retryBlock(brief.n, brief.retry, { withNote: true }), `Start fresh from the commit that is checked out, on branch ${brief.branch}. Do not reuse attempt ${brief.retry.of}'s branch ${brief.retry.previousBranch}.`].join("\n");
   return `${cut(job.task, PROMPT_MAX - tail.length - 2)}\n\n${tail}`;
 }
 
@@ -125,7 +125,7 @@ export type PromptInput =
   | { kind: "answer"; question: AskedQuestion; answer: GivenAnswer; job: TurnOrigin; commands?: readonly EndedCommand[] }
   | { kind: "ci_fix"; head: string; loop: LoopRound; evidence: CiEvidence; job: TurnOrigin }
   | { kind: "review"; loop: LoopRound; evidence: ReviewEvidence; job: TurnOrigin }
-  | { kind: "conflict"; loop: LoopRound; job: TurnOrigin };
+  | { kind: "conflict"; loop: LoopRound; baseBranch: string; job: TurnOrigin };
 
 const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-_]/g;
 const LOG_TIMESTAMP = /^\d{4}-\d\d-\d\dT[\d:.]+Z ?/gm;
@@ -162,7 +162,7 @@ export function composeTurnPrompt(input: PromptInput): string {
     case "review":
       return [reviewBlock(input.loop, input.evidence), loopOrigin(input.job), REVIEW_CLOSING].join("\n\n");
     case "conflict":
-      return [conflictBlock(input.loop), loopOrigin(input.job)].join("\n\n");
+      return [conflictBlock(input.loop, input.baseBranch), loopOrigin(input.job)].join("\n\n");
   }
 }
 
@@ -198,10 +198,10 @@ function reviewBlock(loop: LoopRound, evidence: ReviewEvidence): string {
   return lines.join("\n");
 }
 
-function conflictBlock(loop: LoopRound): string {
+function conflictBlock(loop: LoopRound, baseBranch: string): string {
   return [
-    `Your pull request #${loop.pr} now conflicts with main. This is conflict round ${loop.round} of ${loop.of}.`,
-    "The factory fetched main into origin/main before this turn. Commit any work still uncommitted, then run git merge origin/main. Never rebase.",
+    `Your pull request #${loop.pr} now conflicts with ${baseBranch}. This is conflict round ${loop.round} of ${loop.of}.`,
+    `The factory fetched ${baseBranch} into origin/${baseBranch} before this turn. Commit any work still uncommitted, then run git merge origin/${baseBranch}. Never rebase.`,
     "Resolve every conflict so both changes work, commit the merge, run the checks, then call request_pr with a fresh assessment.",
     "If the two changes contradict each other, run git merge --abort and report waiting with a concrete question.",
   ].join("\n");

@@ -1,5 +1,5 @@
 import { AS_FACTORY, FACTORY_ACTOR, type JobId, onboardingStepOf, type Recipe, RECIPE_PATH, type RecipeRead, recipeRead, RepoFullName, truncatedWarmFiles, warmFileLines } from "@factory/core";
-import { BASE_BRANCH, ClaimSuperseded, type Db, isRegisteredRepo, loadSettings, loadRepoRecipe, loadWarmTarget, newestOnboardingJob, noRecipeReadHolds, recordRecipeRead, submitIntent, type Tx, warmFilesDigest } from "@factory/db";
+import { ClaimSuperseded, type Db, loadSettings, loadRepoRecipe, loadWarmTarget, newestOnboardingJob, noRecipeReadHolds, recordRecipeRead, repoDefaultBranch, submitIntent, type Tx, warmFilesDigest } from "@factory/db";
 import type { PrReader } from "@factory/github";
 import { intake, uuidOf } from "@factory/sources";
 import { z } from "zod";
@@ -15,31 +15,32 @@ export interface SyncRepoDeps extends WarmStartDeps {
   clock: () => Date;
 }
 
-export type SyncRepoResult = { read: RecipeRead["kind"]; mainSha: string; recorded: boolean; warm: WarmStart | null; onboarding: JobId | null };
+export type SyncRepoResult = { read: RecipeRead["kind"]; branch: string; mainSha: string; recorded: boolean; warm: WarmStart | null; onboarding: JobId | null };
 
 /**
- * Reads RECIPE_PATH and the warm key's files at the sha main points at now, records what it found, and starts a warm
- * snapshot build when main's warm key has none, or the onboarding job that writes the recipe when main has none. A recipe
- * that lands on main by other means stops a live onboarding job. It reads main, not the sha a push named, so runs that
- * finish out of order still settle on the newest main.
+ * Reads RECIPE_PATH and the warm key's files at the sha the repo's default branch points at now, records what it found, and
+ * starts a warm snapshot build when that warm key has none, or the onboarding job that writes the recipe when the branch has
+ * none. A recipe that lands there by other means stops a live onboarding job. It reads the branch, not the sha a push named,
+ * so runs that finish out of order still settle on its newest head.
  */
 export async function syncRepo(deps: SyncRepoDeps, { repo }: SyncRepoInput): Promise<SyncRepoResult> {
-  if (!(await isRegisteredRepo(deps.db, repo))) throw new Refused(`${repo} is not registered`);
+  const branch = await repoDefaultBranch(deps.db, repo);
+  if (branch === null) throw new Refused(`${repo} is not registered`);
   const reader = await deps.prReader();
   if (!reader) throw new Refused("no GitHub App is set up");
   const resolvedAt = deps.clock();
-  const mainSha = await reader.branchHead(repo, BASE_BRANCH);
+  const mainSha = await reader.branchHead(repo, branch);
   const read = recipeRead(await reader.readFile(repo, RECIPE_PATH, mainSha));
   const kept = await keptRecipe(deps.db, repo, read);
   const warmFiles = kept ? await warmFilesAt(reader, repo, mainSha, kept) : null;
-  const { recorded } = await recordRecipeRead(deps.db, repo, mainSha, read, resolvedAt, warmFiles);
+  const { recorded } = await recordRecipeRead(deps.db, repo, { branch, mainSha }, read, resolvedAt, warmFiles);
   const target = recorded ? await loadWarmTarget(deps.db, repo) : null;
   const warm = target ? await ensureWarmBuild(deps, target, resolvedAt) : null;
   const onboarding = recorded ? await advanceOnboarding(deps, repo, read.kind, resolvedAt) : null;
-  return { read: read.kind, mainSha, recorded, warm, onboarding };
+  return { read: read.kind, branch, mainSha, recorded, warm, onboarding };
 }
 
-/** Returns the onboarding job this read filed. The claim holds only while this read is still main's newest, so a newer read that found the recipe never races a job in. A stop goes through the intent path, keyed by the attempt, so a repeat read converges. */
+/** Returns the onboarding job this read filed. The claim holds only while this read is still the newest, so a newer read that found the recipe never races a job in. A stop goes through the intent path, keyed by the attempt, so a repeat read converges. */
 async function advanceOnboarding(deps: SyncRepoDeps, repo: RepoFullName, read: RecipeRead["kind"], readAt: Date): Promise<JobId | null> {
   const step = onboardingStepOf(repo, read, await newestOnboardingJob(deps.db, repo), readAt);
   if (!step) return null;

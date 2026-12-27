@@ -14,16 +14,17 @@ export const ATTEMPT_BRANCH = sql`(case when attempt > 1 then 'factory/' || key 
 
 async function jobsFor(db: Queryable, repo: string, t: HintTargets): Promise<{ id: JobId; watched: boolean }[]> {
   const list = (values: readonly (string | number)[]) => sql`(select jsonb_array_elements_text(${JSON.stringify(values)}::jsonb))`;
+  const onPushedBranch = sql`exists (select 1 from attempts a where a.job = jobs.id and a.n = jobs.attempt and a.base_branch = ${t.pushedBranch}::text)`;
   const { rows } = await db.execute<{ id: JobId; watched: boolean }>(sql`
     select id, stage = 'merged' as watched from jobs
     where repo = ${repo} and ((stage <> 'merged' and (
       pr_head in ${list(t.shas)} or pr_number::text in ${list(t.prNumbers)}
       or ${ATTEMPT_BRANCH} in ${list(t.branches)}
-      or (${t.everyPrJob}::boolean and stage = 'pr')))
+      or (stage = 'pr' and ${onPushedBranch})))
     or (stage = 'merged' and exists (
       select 1 from merges m where m.job = jobs.id and m.attempt = jobs.attempt and m.via = 'factory'
         and (m.watch_state is null and m.at > now() - make_interval(mins => ${WATCH.windowMs / 60_000 + 1}) or m.watch_state = 'retrying')
-        and (m.sha in ${list(t.shas)} or ${t.everyPrJob}::boolean))))
+        and (m.sha in ${list(t.shas)} or ${onPushedBranch}))))
     order by id limit ${DELIVERY_JOBS_MAX}`);
   return rows.map((r) => ({ id: r.id, watched: r.watched }));
 }
@@ -37,7 +38,7 @@ function verdictOf(d: Delivery, jobs: JobId[], sourceVerdict: string | null): st
 }
 
 /**
- * `watched` names the hinted jobs that are merged and watching main, which the caller kicks on a coarser bucket.
+ * `watched` names the hinted jobs that are merged and watched, which the caller kicks on a coarser bucket.
  * `sourceVerdict` is what the caller made of a delivery that hints no job, such as a labeled issue.
  */
 export async function recordDelivery(

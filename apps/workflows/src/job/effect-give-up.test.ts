@@ -29,7 +29,7 @@ describeDb("an effect that keeps failing gives up (#123)", () => {
   });
 
   const attached: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-giveup", recipeHash: null },
+    { kind: "sandbox_reserved", name: "fx-giveup", recipeHash: null, baseBranch: "main" },
     { kind: "sandbox_attached", name: "fx-giveup", sandboxId, snapshotId: SnapshotId.parse("snp-giveup1"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/giveup", baseSha: "e".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

@@ -131,7 +131,7 @@ Metrics are a filter: a feature request that moves none of these waits.
 - **Preview URLs for apps the agent starts.** Sandboxes accept no inbound connections.
 - T3 Code, Herdr or any other desktop agent environment in the runtime path.
 - A hosted multi-tenant service, billing or organizations beyond one team.
-- GitLab, Bitbucket, or repos whose default branch isn't `main` (configurable later).
+- GitLab or Bitbucket.
 - Claude Managed Agents. The agents run in the factory's own sandboxes.
 - More than one sandbox host. The queue allows several workers, but the sandboxes live on one Incus server.
 - Spend caps that stop a run. Spend is shown, never enforced (same as V1).

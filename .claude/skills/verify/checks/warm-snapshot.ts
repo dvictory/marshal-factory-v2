@@ -73,7 +73,7 @@ try {
   const ready = `warm_${randomUUID().slice(0, -1)}a`;
   await insert(ready, "ready", `snapshot_id, finished_at|'snp-warmready', now()`, currentBase);
   await reloadUntil(page, warm, `Ready: key ${key("a").slice(0, 12)}`);
-  await warm.getByText(`at main ${"c".repeat(7)}.`).waitFor();
+  await warm.getByText(`at commit ${"c".repeat(7)}.`).waitFor();
   check((await warm.getAttribute("data-warm-snapshot")) === "ready", "the warm section is not ready");
   await capture("02-ready", `section[aria-label="Warm snapshot of ${repo}"]`);
   note({ step: "ready row shows its key, time and main sha" });

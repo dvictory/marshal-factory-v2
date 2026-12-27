@@ -3,12 +3,12 @@ import { NEW_SECRET_NAME_MAX, RepoFullName } from "@factory/core";
 export const REPOS_PATH = "/repos";
 
 const RESULTS = {
-  added: (repo: string) => `${repo} added. New jobs can use it. Its recipe is read from main in the background.`,
-  recipe_reading: () => "Reading the recipe on main. This card updates when it lands.",
+  added: (repo: string) => `${repo} added. New jobs can use it. Its recipe is read from its default branch in the background.`,
+  recipe_reading: () => "Reading the recipe on the default branch. This card updates when it lands.",
   recipe_not_started: (repo: string) => `The recipe read for ${repo} did not start. Try again in a minute.`,
   warm_rebuilding: (repo: string) => `Rebuilding ${repo}'s warm snapshot. Jobs keep starting from the current one, or the base, until it is ready.`,
   warm_not_started: (repo: string) => `The warm snapshot build for ${repo} did not start. Try again in a minute.`,
-  warm_no_recipe: (repo: string) => `${repo} has no recipe read from main, so there is no warm snapshot to build. Refresh recipe first.`,
+  warm_no_recipe: (repo: string) => `${repo} has no recipe read, so there is no warm snapshot to build. Refresh recipe first.`,
   enabled: (repo: string) => `${repo} enabled.`,
   disabled: (repo: string) => `${repo} disabled. The New job form no longer offers it; jobs already running carry on.`,
   not_registered: (repo: string) => `${repo} is not registered, so nothing changed.`,

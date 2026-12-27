@@ -83,7 +83,7 @@ describeDb("advanceJob against Postgres", () => {
   }
 
   const attached: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-reactor", recipeHash: null },
+    { kind: "sandbox_reserved", name: "fx-reactor", recipeHash: null, baseBranch: "main" },
     { kind: "sandbox_attached", name: "fx-reactor", sandboxId, snapshotId: SnapshotId.parse("snp-reactor1"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/reactor", baseSha: "e".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
@@ -518,7 +518,7 @@ describeDb("advanceJob against Postgres", () => {
   async function withPr({ recipeHash = null }: { recipeHash?: RecipeHash | null } = {}) {
     const c = await claim();
     const [reserved, ...rest] = attached;
-    await record(c.turn, [{ ...reserved!, kind: "sandbox_reserved", name: "fx-reactor", recipeHash }, ...rest, { kind: "turn_ended", outcome: "done", lastSeq: 0, costUsd: null }, { kind: "pr_dispatched", requestSeq: null, runId: "trn-pr-1", generation: 1 }]);
+    await record(c.turn, [{ ...reserved!, kind: "sandbox_reserved", name: "fx-reactor", recipeHash, baseBranch: "main" }, ...rest, { kind: "turn_ended", outcome: "done", lastSeq: 0, costUsd: null }, { kind: "pr_dispatched", requestSeq: null, runId: "trn-pr-1", generation: 1 }]);
     await recordPrResult(pg.db, await loadPrHandoff(pg.db, { job: c.job, attempt: c.attempt, turn: c.turn, requestSeq: null }), { kind: "opened", number: 1, url: "https://github.com/acme/web/pull/1", headSha: HEAD }, "trn-pr-1");
     const github = new FakeGitHub();
     github.seedRepo("acme/web", { "README.md": "hi\n" });
@@ -612,7 +612,7 @@ describeDb("advanceJob against Postgres", () => {
 
   test("a PR head with pinned checks starts one runChecks: two kicks start it once, a new head starts another, a repo without checks none", async () => {
     const recipe: Recipe = { setup: [], checks: { test: "bun test" } };
-    await recordRecipeRead(pg.db, RepoFullName.parse("acme/web"), "f".repeat(40), { kind: "ok", recipe }, new Date(), null);
+    await recordRecipeRead(pg.db, RepoFullName.parse("acme/web"), { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe }, new Date(), null);
     const { c, github, deps: d, tasks } = await withPr({ recipeHash: recipeHashOf(recipe) });
     github.checkRuns.set(HEAD, [{ id: 3, name: "test", status: "completed", conclusion: "success", app: "github-actions" }]);
     await Promise.all([advanceJob(d, { job: c.job }), advanceJob(d, { job: c.job })]);
@@ -638,7 +638,7 @@ describeDb("advanceJob against Postgres", () => {
 
   test("a runChecks run that ended without a result is recorded lost once, and its head is not started again", async () => {
     const recipe: Recipe = { setup: [], checks: { lint: "true" } };
-    await recordRecipeRead(pg.db, RepoFullName.parse("acme/web"), "f".repeat(40), { kind: "ok", recipe }, new Date(), null);
+    await recordRecipeRead(pg.db, RepoFullName.parse("acme/web"), { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe }, new Date(), null);
     const { c, github, deps: d, tasks } = await withPr({ recipeHash: recipeHashOf(recipe) });
     github.checkRuns.set(HEAD, [{ id: 3, name: "test", status: "completed", conclusion: "success", app: "github-actions" }]);
     await advanceJob(d, { job: c.job });

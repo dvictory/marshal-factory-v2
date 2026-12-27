@@ -58,7 +58,7 @@ describeDb("a warm snapshot built in a local sandbox from a real clone", () => {
     origin = new GitHttpRepo("warm", { "README.md": "hello\n", "bun.lock": "lock\n" });
     await seedReadyBaseSnapshot(pg, baseProvision().hash, SandboxGroupId.parse("sbg-local000000000000000"), "snp-local");
     await seedRepo(pg.db, repo);
-    await recordRecipeRead(pg.db, repo, origin.head, { kind: "ok", recipe }, new Date(), "f".repeat(64));
+    await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: origin.head }, { kind: "ok", recipe }, new Date(), "f".repeat(64));
   });
   afterAll(async () => {
     api?.dispose();
@@ -165,7 +165,7 @@ describeDb("warm snapshot builds against Postgres and a fake sandbox host", () =
   async function repoWith(recipe: Recipe, warmFiles = "a".repeat(64)) {
     const repo = RepoFullName.parse(`acme/warm-${n++}`);
     await seedRepo(pg.db, repo);
-    await recordRecipeRead(pg.db, repo, "c".repeat(40), { kind: "ok", recipe }, new Date(Date.now() + n * 1_000), warmFiles);
+    await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "c".repeat(40) }, { kind: "ok", recipe }, new Date(Date.now() + n * 1_000), warmFiles);
     return repo;
   }
 
@@ -293,7 +293,7 @@ describeDb("warm snapshot builds against Postgres and a fake sandbox host", () =
     const repo = await repoWith(recipe, "1".repeat(64));
     const first = await buildWarmSnapshot(deps(), { repo, rebuild: false });
     if (first.outcome !== "built") throw new Error("expected a build");
-    await recordRecipeRead(pg.db, repo, "d".repeat(40), { kind: "ok", recipe }, new Date(Date.now() + 3_600_000), "2".repeat(64));
+    await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "d".repeat(40) }, { kind: "ok", recipe }, new Date(Date.now() + 3_600_000), "2".repeat(64));
     api.failNext("snapshots.delete", status(500));
     const second = await buildWarmSnapshot(deps(), { repo, rebuild: false });
     expect(second).toMatchObject({ outcome: "built", retired: 1, deleted: 0 });

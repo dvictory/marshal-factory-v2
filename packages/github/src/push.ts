@@ -221,7 +221,7 @@ async function appMadeForThisSet(
 
 /**
  * The App holds no Workflows permission, so GitHub refuses a ref move whose commit changes .github/workflows against its
- * first parent, which a merge of a main that changed them does. Empty when a listing was cut short.
+ * first parent, which a merge of a base branch that changed them does. Empty when a listing was cut short.
  */
 async function workflowsChanged(call: Call, from: string, to: string): Promise<string[]> {
   const [before, after] = await Promise.all([from, to].map((tree) => call("GET", `/trees/${tree}?recursive=1`, Tree)));
@@ -235,7 +235,7 @@ async function workflowsChanged(call: Call, from: string, to: string): Promise<s
 const workflowsRefusal = (paths: string): Refused => ({
   kind: "refused",
   reason: "base_changes_workflows",
-  detail: `main changed ${paths} since this PR's base, and the App may not push a merge of it`,
+  detail: `the base branch changed ${paths} since this PR's base, and the App may not push a merge of it`,
 });
 
 async function readRef(call: Call, ref: string, branch: string) {

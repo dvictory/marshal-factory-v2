@@ -2,6 +2,7 @@ import {
   AttemptNumber,
   attemptBranch,
   type CredentialSource,
+  DEFAULT_BRANCH,
   factoryEventId,
   type HarnessId,
   JobId,
@@ -53,7 +54,7 @@ import { wakeJob } from "./wakes";
 export type SetupResult = { ok: true } | { ok: false; exitCode: number | null; step: string; excerpt: string };
 
 export type TurnFact =
-  | { kind: "sandbox_reserved"; name: string; recipeHash: RecipeHash | null }
+  | { kind: "sandbox_reserved"; name: string; recipeHash: RecipeHash | null; baseBranch: string }
   | { kind: "sandbox_attached"; name: string; sandboxId: SandboxId; snapshotId: SnapshotId; credential: CredentialSource }
   | { kind: "workspace_prepared"; path: string; baseSha: string; mode: "scratch" | "clone" }
   | { kind: "workspace_set_up"; result: SetupResult }
@@ -90,6 +91,7 @@ export function loadTurnProgress(db: Db, turn: TurnId): Promise<TurnProgress> {
 
       let attemptVersion = 0;
       let sandbox: SandboxSlot = { state: "none", name: sandboxNameOf(job, attempt) };
+      let baseBranch: string = DEFAULT_BRANCH;
       let workspace: TurnProgress["workspace"] = null;
       let setup: WorkspaceSetup = { state: "none" };
       let requested: Pick<TurnProgress["turn"], "n" | "kind" | "prompt" | "model" | "resume"> | null = null;
@@ -101,7 +103,8 @@ export function loadTurnProgress(db: Db, turn: TurnId): Promise<TurnProgress> {
         attemptVersion = fact.streamVersion;
         switch (fact.type) {
           case sandboxReserved.type: {
-            const { name, recipe_hash } = sandboxReserved.payload.parse(fact.payload);
+            const { name, recipe_hash, base_branch = DEFAULT_BRANCH } = sandboxReserved.payload.parse(fact.payload);
+            baseBranch = base_branch;
             sandbox = { state: "reserved", name };
             setup = recipe_hash ? { state: "pending", recipe: recipe_hash } : { state: "none" };
             break;
@@ -173,6 +176,7 @@ export function loadTurnProgress(db: Db, turn: TurnId): Promise<TurnProgress> {
         attempt,
         attemptVersion,
         sandbox,
+        baseBranch,
         workspace,
         setup,
         turn: {
@@ -200,7 +204,7 @@ function factEvent(p: TurnProgress, fact: TurnFact): NewEvent {
   const turn_id = p.turn.id;
   switch (fact.kind) {
     case "sandbox_reserved":
-      return { type: sandboxReserved, source, payload: { name: fact.name, ...(fact.recipeHash && { recipe_hash: fact.recipeHash }) }, idempotencyKey: `sandbox-reserved:${of}` };
+      return { type: sandboxReserved, source, payload: { name: fact.name, ...(fact.recipeHash && { recipe_hash: fact.recipeHash }), ...(fact.baseBranch !== DEFAULT_BRANCH && { base_branch: fact.baseBranch }) }, idempotencyKey: `sandbox-reserved:${of}` };
     case "sandbox_attached":
       return {
         type: sandboxAttached,

@@ -9,7 +9,7 @@ import { SmokeTakeoverInput, smokeTakeover } from "./smoke-takeover";
 
 const sandboxId = SandboxId.parse("sbx-smoke1");
 const attached: TurnFact[] = [
-  { kind: "sandbox_reserved", name: "fx-smoke", recipeHash: null },
+  { kind: "sandbox_reserved", name: "fx-smoke", recipeHash: null, baseBranch: "main" },
   { kind: "sandbox_attached", name: "fx-smoke", sandboxId, snapshotId: SnapshotId.parse("snp-smoke1"), credential: "proxy" },
   { kind: "workspace_prepared", path: "/workspace/smoke", baseSha: "e".repeat(40), mode: "clone" },
   { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

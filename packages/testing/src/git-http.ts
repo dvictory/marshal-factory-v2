@@ -13,6 +13,7 @@ export class GitHttpRepo {
   readonly dir = mkdtempSync(`${tmpdir()}/git-http-`);
   readonly token = `ghs_${randomBytes(18).toString("hex")}`;
   readonly requests: { authorized: boolean }[] = [];
+  private readonly branch: string;
   private readonly server: ReturnType<typeof Bun.serve>;
 
   constructor(
@@ -20,6 +21,7 @@ export class GitHttpRepo {
     files: Record<string, string>,
     { branch = "main" }: { branch?: string } = {},
   ) {
+    this.branch = branch;
     const work = `${this.dir}/work`;
     mkdirSync(work);
     run(work, "init", "-q", "-b", branch);
@@ -44,19 +46,30 @@ export class GitHttpRepo {
   }
 
   commit(files: Record<string, string>, message = "a commit on main"): string {
+    return this.commitOn(this.branch, files, message);
+  }
+
+  /** Commits on `branch`. The first commit on a new branch starts from the commit made last. */
+  commitOn(branch: string, files: Record<string, string>, message = `a commit on ${branch}`): string {
     const work = `${this.dir}/work`;
+    const known = Bun.spawnSync(["git", "rev-parse", "--verify", "-q", `refs/heads/${branch}`], { cwd: work }).exitCode === 0;
+    run(work, "checkout", "-q", ...(known ? [branch] : ["-b", branch]));
     for (const [path, content] of Object.entries(files)) {
       mkdirSync(dirname(`${work}/${path}`), { recursive: true });
       writeFileSync(`${work}/${path}`, content);
     }
     run(work, "add", "-A");
     run(work, "commit", "-q", "-m", message);
-    run(work, "push", "-q", `${this.dir}/${this.name}.git`, "HEAD:main");
-    return this.head;
+    run(work, "push", "-q", `${this.dir}/${this.name}.git`, `HEAD:refs/heads/${branch}`);
+    return this.headOf(branch);
   }
 
   get head(): string {
-    return run(`${this.dir}/${this.name}.git`, "rev-parse", "main");
+    return this.headOf(this.branch);
+  }
+
+  headOf(branch: string): string {
+    return run(`${this.dir}/${this.name}.git`, "rev-parse", `refs/heads/${branch}`);
   }
 
   get cloneUrl(): string {

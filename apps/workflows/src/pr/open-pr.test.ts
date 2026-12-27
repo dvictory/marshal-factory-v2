@@ -1,5 +1,5 @@
-import { actorOf, AttemptNumber, attemptBranch, type HarnessId, type JobId, RECIPE_PATH, RepoFullName, reportMoveId, type RunStatus, SandboxGroupId, type ScreenshotClaim, ScreenshotName, type TaskName, type TaskStarter, type TurnId } from "@factory/core";
-import { append, appendTurnLines, claimJob, saveConnection, seedRepo, unsealConnection, createDatabase, type Database, insertEvents, llmTurnToken, loadPrHandoff, moveStage, readStream, revivePr, schema, sealingKeysFrom, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
+import { actorOf, AttemptNumber, attemptBranch, DEFAULT_REPO_POLICY, type HarnessId, type JobId, RECIPE_PATH, RepoFullName, reportMoveId, type RunStatus, SandboxGroupId, type ScreenshotClaim, ScreenshotName, type TaskName, type TaskStarter, type TurnId } from "@factory/core";
+import { append, appendTurnLines, claimJob, saveConnection, seedRepo, unsealConnection, createDatabase, type Database, insertEvents, llmTurnToken, loadPrHandoff, moveStage, readStream, revivePr, schema, sealingKeysFrom, setRepoPolicy, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
 import { PR_FAILURE_TEXT, type PrEvidence, type StageReport, turnDispatched, turnRequested } from "@factory/events";
 import { migrate } from "@factory/db/migrate";
 import { type DriverBundle, loadDriverBundle } from "@factory/driver/host";
@@ -784,6 +784,44 @@ describeDb("openPr against Postgres, a local sandbox, the real driver and a fake
         expect(github.filesAt(result.headSha)).toMatchObject({ "README.md": { content: "HELLO, WORLD\n" }, "MAIN.md": { content: "main's own change\n" } });
         expect((await facts(claimed.job, "pr.pushing")).at(-1)?.payload).toEqual({ turn_id: conflictInput.turn_id, head_sha: result.headSha, base_sha: main });
       } finally {
+        from.dispose();
+      }
+    },
+    TIMEOUT,
+  );
+
+  test(
+    "a job on another default branch starts from it, opens its PR against it and merges it on conflict, though the owner moves the default back meanwhile",
+    async () => {
+      const setBranch = (defaultBranch: string) => setRepoPolicy(pg.db, { repo: REPO, next: { ...DEFAULT_REPO_POLICY, defaultBranch }, by: actorOf("owner1"), requestId: randomUUID() });
+      const from = new GitHttpRepo("on-develop", FILES);
+      try {
+        const github = seededGitHub(true, from);
+        const pushDevelop = (files: Record<string, string>) => {
+          const sha = from.commitOn("develop", files);
+          github.pushAsHuman(REPO, "develop", files, { realLocalSha: sha });
+          return sha;
+        };
+        const start = pushDevelop({ "DEVELOP.md": "only on develop\n" });
+        await setBranch("develop");
+        const merge = "git -c user.name=a -c user.email=a@a commit -qam wip; git -c user.name=a -c user.email=a@a merge -q origin/develop >/dev/null 2>&1; printf 'HELLO, WORLD\\n' > README.md; git -c user.name=a -c user.email=a@a commit -qam merged";
+        const { claimed, prDeps, input, nextTurn } = await openPrInputAfterTurn(["printf 'HELLO\\n' > README.md", merge], github, "Say hello louder", from);
+        await setBranch("main");
+
+        const opened = await openPr(prDeps(), input, attempt);
+        if (opened.kind !== "opened") throw new Error(`expected a PR, got ${JSON.stringify(opened)}`);
+        expect(github.pulls).toMatchObject([{ base: "develop" }]);
+        expect(github.commits.get(opened.headSha)?.parents).toEqual([start]);
+
+        const moved = pushDevelop({ "README.md": "hello world\n" });
+        const conflictInput = await nextTurn(2, opened.headSha);
+        expect((await facts(claimed.job, "base.refreshed")).map((e) => e.payload)).toEqual([{ turn_id: conflictInput.turn_id, base_sha: moved }]);
+        const result = await openPr(prDeps(), conflictInput, attempt);
+        if (result.kind !== "opened") throw new Error(`expected the PR, got ${JSON.stringify(result)}`);
+        expect(github.commits.get(result.headSha)?.parents).toEqual([opened.headSha, moved]);
+        expect(github.filesAt(result.headSha)).toMatchObject({ "README.md": { content: "HELLO, WORLD\n" }, "DEVELOP.md": { content: "only on develop\n" } });
+      } finally {
+        await setBranch("main");
         from.dispose();
       }
     },

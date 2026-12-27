@@ -25,11 +25,12 @@ afterAll(() => {
   origin?.dispose();
 });
 
-const progress = (key: string): TurnProgress => ({
+const progress = (key: string, baseBranch = "main"): TurnProgress => ({
   job: { id: JobId.parse(`dashboard:${key}`), key, repo: RepoFullName.parse("ski043/marshal-factory-demo"), harness: "claude", model: null },
   attempt: AttemptNumber.parse(1),
   attemptVersion: 0,
   sandbox: { state: "attached", name: key, sandboxId, credential: null },
+  baseBranch,
   workspace: null,
   setup: { state: "none" },
   turn: {
@@ -118,7 +119,26 @@ test("a clone mints one token, revokes it after the clone, and no command text c
   expect(minted.length - mints, "a reused checkout mints nothing").toBe(1);
 });
 
-test("a repo with no main branch is refused, not retried", async () => {
+test("an attempt that works from another branch than GitHub's default gets that branch, and origin/HEAD names it", async () => {
+    const from = new GitHttpRepo("two-branches", { "README.md": "on main\n" });
+    try {
+      const develop = from.commitOn("develop", { "README.md": "on develop\n" });
+      const url = new URL(from.cloneUrl);
+      url.username = "";
+      url.password = "";
+      const source = { mode: "clone", access: granted, mint: async () => ({ cloneUrl: url.toString(), token: from.token, revoke: async () => {} }) };
+      const key = `clone-${n++}`;
+      expect(await prepareWorkspace(deps(granted, { source } as Partial<TurnDeps>), progress(key, "develop"), sandboxId)).toMatchObject({ kind: "prepared", baseSha: develop });
+      const checkout = `${api.root}/workspace/${key}`;
+      expect(readFileSync(`${checkout}/README.md`, "utf8")).toBe("on develop\n");
+      const originHead = Bun.spawnSync(["git", "-C", checkout, "symbolic-ref", "refs/remotes/origin/HEAD"]).stdout.toString().trim();
+      expect(originHead).toBe("refs/remotes/origin/develop");
+    } finally {
+      from.dispose();
+    }
+});
+
+test("a repo without the attempt's branch is refused, not retried", async () => {
   const bare = new GitHttpRepo("no-main", { "README.md": "x\n" }, { branch: "trunk" });
   try {
     const url = new URL(bare.cloneUrl);

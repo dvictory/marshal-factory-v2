@@ -1,4 +1,4 @@
-import { type ActorId, type JobId, type RepoFullName, RepoPolicy, repoPolicyChanges } from "@factory/core";
+import { type ActorId, BranchName, DEFAULT_BRANCH, type JobId, type RepoFullName, RepoPolicy, repoPolicyChanges } from "@factory/core";
 import { type EventSpec, repoAdded, repoEnabledChanged, repoPolicyChanged } from "@factory/events";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -14,7 +14,7 @@ export interface RepoRow {
   policy: RepoPolicy;
 }
 
-const POLICY = { autonomy: repos.autonomy, maxRunning: repos.maxRunning, defaultHarness: repos.defaultHarness, defaultModel: repos.defaultModel, requireBugbot: repos.requireBugbot };
+const POLICY = { autonomy: repos.autonomy, maxRunning: repos.maxRunning, defaultHarness: repos.defaultHarness, defaultModel: repos.defaultModel, requireBugbot: repos.requireBugbot, defaultBranch: repos.defaultBranch };
 
 const rowOf = ({ fullName, enabled, ...policy }: { fullName: RepoFullName; enabled: boolean } & RepoPolicy): RepoRow => ({ fullName, enabled, policy });
 
@@ -101,17 +101,23 @@ export async function seedRepo(db: Queryable, name: RepoFullName): Promise<void>
   await db.insert(repos).values({ fullName: name }).onConflictDoNothing();
 }
 
+/** The branch the repo's jobs work from, null when the repo is not registered. */
+export async function repoDefaultBranch(db: Queryable, name: RepoFullName): Promise<string | null> {
+  const [row] = await db.select({ branch: repos.defaultBranch }).from(repos).where(eq(repos.fullName, name));
+  return row?.branch ?? null;
+}
+
 export type RepoRequest = { repo: RepoFullName; by: ActorId; requestId: string };
 export type AddRepoResult = "added" | "enabled" | "unchanged" | "repeated";
 
-/** Registers the repo enabled, or enables it again keeping its other settings. Writes `repo.added` for a new row and `repo.enabled_changed` for a disabled one. */
-export async function addRepo(db: Db, request: RepoRequest): Promise<AddRepoResult> {
+/** Registers the repo enabled on `defaultBranch`, or enables it again keeping its settings. Writes `repo.added` for a new row and `repo.enabled_changed` for a disabled one. */
+export async function addRepo(db: Db, request: RepoRequest, defaultBranch: string = DEFAULT_BRANCH): Promise<AddRepoResult> {
   const { repo, by, requestId } = request;
   const key = `repo.added:${repo}:${requestId}`;
   return withRetries(() =>
     db.transaction(async (tx): Promise<AddRepoResult> => {
       if (await wasRecorded(tx, key)) return "repeated";
-      const inserted = await tx.insert(repos).values({ fullName: repo, enabled: true }).onConflictDoNothing().returning({ fullName: repos.fullName });
+      const inserted = await tx.insert(repos).values({ fullName: repo, enabled: true, defaultBranch: BranchName.parse(defaultBranch) }).onConflictDoNothing().returning({ fullName: repos.fullName });
       if (inserted.length > 0) {
         await recordRepoFact(tx, repo, repoAdded, { by, request_id: requestId }, key);
         return "added";

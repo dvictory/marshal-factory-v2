@@ -66,7 +66,7 @@ describeDb("a reactor run that fails", () => {
     for (const fact of facts) expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, turn), fact)).toBe("recorded");
   };
   const attached: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-failing", recipeHash: null },
+    { kind: "sandbox_reserved", name: "fx-failing", recipeHash: null, baseBranch: "main" },
     { kind: "sandbox_attached", name: "fx-failing", sandboxId, snapshotId: SnapshotId.parse("snp-failing1"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/failing", baseSha: "e".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

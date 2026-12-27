@@ -1,5 +1,5 @@
-import { type AttemptNumber, attemptBranch, factoryEventId, type JobId, PR_BODY_MAX, PR_TITLE_MAX, RepoFullName, type SandboxId, type ScreenshotClaim, type Stage, type TurnId } from "@factory/core";
-import { baseRefreshed, clip, type PrEvidence, type PrFailure, prFailed, prOpened, prPushing, prRequested, sandboxAttached, TITLE_MAX, turnRequested, workspacePrepared } from "@factory/events";
+import { type AttemptNumber, attemptBranch, DEFAULT_BRANCH, factoryEventId, type JobId, PR_BODY_MAX, PR_TITLE_MAX, RepoFullName, type SandboxId, type ScreenshotClaim, type Stage, type TurnId } from "@factory/core";
+import { baseRefreshed, clip, type PrEvidence, type PrFailure, prFailed, prOpened, prPushing, prRequested, sandboxAttached, sandboxReserved, TITLE_MAX, turnRequested, workspacePrepared } from "@factory/events";
 import { and, eq, sql } from "drizzle-orm";
 import { NO_PR_FOLD, prFoldWith, type PrState } from "./pr-fold";
 
@@ -12,8 +12,6 @@ import { insertEvents, type NewEvent, VersionConflict } from "./store";
 import { attemptStream, turnStream } from "./streams";
 import { turnHome } from "./turns";
 import { wakeJob } from "./wakes";
-
-export const BASE_BRANCH = "main";
 
 export type PrSettled = { kind: "opened"; number: number; url: string; headSha: string };
 
@@ -62,6 +60,7 @@ export async function loadPrHandoff(db: Db, input: { job: JobId; attempt: Attemp
   if (!job) throw new Error(`job ${input.job} has no row`);
 
   let sandboxId: SandboxId | null = null;
+  let baseBranch: string = DEFAULT_BRANCH;
   let mode: "scratch" | "clone" | null = null;
   let n: number | null = null;
   let settled: PrSettled | null = null;
@@ -76,6 +75,9 @@ export async function loadPrHandoff(db: Db, input: { job: JobId; attempt: Attemp
   const facts = await readStream(db, attemptStream(input.job, input.attempt), 0, 10_000);
   for (const fact of facts) {
     switch (fact.type) {
+      case sandboxReserved.type:
+        baseBranch = sandboxReserved.payload.parse(fact.payload).base_branch ?? DEFAULT_BRANCH;
+        break;
       case sandboxAttached.type:
         sandboxId = sandboxAttached.payload.parse(fact.payload).sandbox_id;
         break;
@@ -115,7 +117,7 @@ export async function loadPrHandoff(db: Db, input: { job: JobId; attempt: Attemp
     attempt: input.attempt,
     turn: input.turn,
     repo: RepoFullName.parse(job.repo),
-    base: { branch: BASE_BRANCH, sha: latestBase() },
+    base: { branch: baseBranch, sha: latestBase() },
     head: { branch: attemptBranch(job.key, input.attempt) },
     sandboxId,
     attemptTurns: requestedTurns(facts).map((t) => t.turn_id),

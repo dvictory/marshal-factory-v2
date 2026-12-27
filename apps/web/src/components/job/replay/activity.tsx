@@ -467,7 +467,7 @@ function AttemptDivider({ item }: { item: Of<"attempt"> }) {
               {item.pr.closedBy === "factory" ? "was closed as superseded." : "was closed on GitHub."}
             </>
           ) : null}{" "}
-          The new attempt starts from main on a fresh branch.
+          The new attempt starts from the repo&apos;s default branch, on a fresh one.
         </p>
         {item.note ? <blockquote className="border-l-2 border-foreground/20 pl-3 break-words whitespace-pre-wrap text-foreground">
           <AgentText text={item.note} />

@@ -37,7 +37,7 @@ describeDb("the job feed on Postgres", () => {
 
   async function recordedTurn() {
     const c = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo, claimedBy: "owner" }, NO_LIMIT).then(started);
-    await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), { kind: "sandbox_reserved", name: "fx-test", recipeHash: null });
+    await recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), { kind: "sandbox_reserved", name: "fx-test", recipeHash: null, baseBranch: "main" });
     await pg.db.transaction(async (tx) => {
       await appendTurnLines(tx, { job: c.job, turn: c.turn }, TURN_LINES);
       await moveStage(tx, c.job, { stage: "implementing", at: new Date(Date.now() + 1_000), eventId: `report:${c.turn}:9`, branch: attemptBranch(jobKeyOf(c.job), c.attempt) });

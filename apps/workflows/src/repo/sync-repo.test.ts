@@ -1,5 +1,5 @@
-import { actorOf, DEFAULT_SETTINGS, FACTORY_ACTOR, type JobId, onboardingJobId, ProvisionHash, RECIPE_PATH, RepoFullName, SandboxGroupId, settleMoveId, type TaskName, type TaskStarter } from "@factory/core";
-import { createDatabase, type Database, jobStream, loadRepoRecipe, loadWarmTarget, newestOnboardingJob, newestOnboardingJobs, readStream, recipeHashOf, recordIntent, retainJob, schema, seedRepo, seedSettings, setRepoEnabled, warmKeyFor } from "@factory/db";
+import { actorOf, DEFAULT_REPO_POLICY, DEFAULT_SETTINGS, FACTORY_ACTOR, type JobId, onboardingJobId, ProvisionHash, RECIPE_PATH, RepoFullName, SandboxGroupId, settleMoveId, type TaskName, type TaskStarter } from "@factory/core";
+import { createDatabase, type Database, jobStream, loadRepoRecipe, loadWarmTarget, newestOnboardingJob, newestOnboardingJobs, readStream, recipeHashOf, recordIntent, retainJob, schema, seedRepo, seedSettings, setRepoEnabled, setRepoPolicy, warmKeyFor } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { moveStageNow, retryFailedJob, seatMember } from "@factory/db/testing";
 import { prReader } from "@factory/github";
@@ -55,12 +55,25 @@ describeDb("syncRepo", () => {
   test("records main's recipe at the sha main pointed at, and a retry converges on the same row", async () => {
     const main = github.seedRepo(repo, { [RECIPE_PATH]: JSON.stringify(recipe) });
     await seedRepo(pg.db, repo);
-    expect(await syncRepo(deps, { repo })).toEqual({ read: "ok", mainSha: main, recorded: true, warm: "started", onboarding: null });
-    expect(await syncRepo(deps, { repo })).toEqual({ read: "ok", mainSha: main, recorded: true, warm: "started", onboarding: null });
+    expect(await syncRepo(deps, { repo })).toEqual({ read: "ok", branch: "main", mainSha: main, recorded: true, warm: "started", onboarding: null });
+    expect(await syncRepo(deps, { repo })).toEqual({ read: "ok", branch: "main", mainSha: main, recorded: true, warm: "started", onboarding: null });
     expect(new Set(starts.map((s) => s.key)).size, "a retry starts the same build key, which the queue answers with the first run").toBe(1);
-    expect(await loadRepoRecipe(pg.db, repo)).toEqual({ repo, mainSha: main, readAt: now, error: null, recipe: { hash: recipeHashOf(recipe), recipe } });
+    expect(await loadRepoRecipe(pg.db, repo)).toEqual({ repo, branch: "main", mainSha: main, readAt: now, error: null, recipe: { hash: recipeHashOf(recipe), recipe } });
     expect(await pg.db.select().from(schema.recipes)).toHaveLength(1);
     expect(github.writes(), "a read writes nothing to GitHub").toEqual([]);
+  });
+
+  test("reads the branch the owner set as the default, and starts its warm build at that branch's commit", async () => {
+    const main = github.seedRepo(repo, { [RECIPE_PATH]: JSON.stringify(recipe) });
+    await seedRepo(pg.db, repo);
+    await syncRepo(deps, { repo });
+    const other = { ...recipe, setup: ["make develop"] };
+    const develop = github.pushAsHuman(repo, "develop", { [RECIPE_PATH]: JSON.stringify(other) });
+    await setRepoPolicy(pg.db, { repo, next: { ...DEFAULT_REPO_POLICY, defaultBranch: "develop" }, by: actorOf("owner1"), requestId: randomUUID() });
+    tick();
+    expect(await syncRepo(deps, { repo })).toMatchObject({ read: "ok", branch: "develop", mainSha: develop, recorded: true, warm: "started" });
+    expect(develop).not.toBe(main);
+    expect(await loadRepoRecipe(pg.db, repo)).toEqual({ repo, branch: "develop", mainSha: develop, readAt: now, error: null, recipe: { hash: recipeHashOf(other), recipe: other } });
   });
 
   test("a broken edit on main keeps the last good recipe and shows why; removing the file clears it", async () => {
@@ -329,7 +342,7 @@ describeDb("syncRepo", () => {
     await merge(onboardingJobId(repo, 1));
     now = new Date((await mergedAtOf(onboardingJobId(repo, 1))).getTime() + 60_000);
     const main = github.pushAsHuman(repo, "main", { [RECIPE_PATH]: JSON.stringify(recipe) });
-    expect(await syncRepo(deps, { repo })).toEqual({ read: "ok", mainSha: main, recorded: true, warm: "started", onboarding: null });
+    expect(await syncRepo(deps, { repo })).toEqual({ read: "ok", branch: "main", mainSha: main, recorded: true, warm: "started", onboarding: null });
     expect(builds().map((s) => s.args)).toEqual([[{ repo }]]);
     expect((await onboardingJobs()).map((j) => j.id)).toEqual([onboardingJobId(repo, 1)]);
   });

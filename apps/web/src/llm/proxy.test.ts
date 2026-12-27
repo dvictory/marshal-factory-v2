@@ -86,7 +86,7 @@ describeDb("the LLM proxy", () => {
   async function runningTurn(): Promise<TurnId> {
     const { turn } = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo: RepoFullName.parse("acme/web"), claimedBy: "owner" }, NO_LIMIT).then(started);
     for (const fact of [
-      { kind: "sandbox_reserved", name: "fx-proxy", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-proxy", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-proxy", sandboxId, snapshotId: SnapshotId.parse("snp-proxy1"), credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/proxy", baseSha: "d".repeat(40), mode: "scratch" },
       { kind: "turn_started", runId: "trn-proxy", sandboxId, deadline, credential: "proxy" },

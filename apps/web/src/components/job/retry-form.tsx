@@ -23,7 +23,7 @@ function failureLine(view: JobView): string {
 }
 
 function retryPlan(view: JobView, next: number): string {
-  const start = `starts attempt ${next} from main on a fresh branch.`;
+  const start = `starts attempt ${next} from the repo's default branch, on a fresh one.`;
   if (view.pr) return `The factory closes PR #${view.pr.number} on GitHub as superseded, then ${start}`;
   if (retryFactsOf(view).prDispatched) return `The attempt asked for a PR, so the factory first reads the branch's PR on GitHub and closes an open one as superseded. Then it ${start}`;
   return `The factory ${start}`;
@@ -97,7 +97,7 @@ export function RetryFormView({ job, view, state, pending, offer, action, onSubm
         <label htmlFor="retry-note" className="flex flex-wrap items-baseline justify-between gap-x-2 font-medium">
           Retry job
           <span className="text-xs font-normal text-muted-foreground">
-            Attempt {next} starts from main on a fresh branch{view.pr ? `, and PR #${view.pr.number} is closed as superseded` : ""}.
+            Attempt {next} starts from the repo&apos;s default branch, on a fresh one{view.pr ? `, and PR #${view.pr.number} is closed as superseded` : ""}.
           </span>
         </label>
         <Textarea

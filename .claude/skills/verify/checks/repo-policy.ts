@@ -27,7 +27,7 @@ async function signIn(who: string, out: string, invite: string): Promise<{ ok: b
 type ActionPost = { action: string; contentType: string; body: string };
 
 /** Starts from a fresh /repos, so no earlier save's message is read as this one's. Returns the status and the action post the page sent. */
-async function save(owner: Dashboard, values: { autonomy?: string; maxRunning?: string; harness?: string; model?: string; bugbot?: boolean }): Promise<{ outcome: string; post: ActionPost | null }> {
+async function save(owner: Dashboard, values: { autonomy?: string; maxRunning?: string; harness?: string; model?: string; bugbot?: boolean; branch?: string }): Promise<{ outcome: string; post: ActionPost | null }> {
   const { page } = owner;
   await page.goto(reposPath(repo));
   const form = page.locator(POLICY_FORM);
@@ -35,6 +35,7 @@ async function save(owner: Dashboard, values: { autonomy?: string; maxRunning?: 
   if (values.maxRunning !== undefined) await form.getByRole("spinbutton", { name: "Max running jobs" }).fill(values.maxRunning);
   if (values.harness !== undefined) await form.getByRole("combobox", { name: "Default harness" }).selectOption(values.harness);
   if (values.model !== undefined) await form.getByRole("combobox", { name: "Default model" }).selectOption(values.model);
+  if (values.branch !== undefined) await form.getByRole("textbox", { name: "Default branch" }).fill(values.branch);
   if (values.bugbot !== undefined) await form.getByRole("checkbox", { name: "Require Bugbot review" }).setChecked(values.bugbot);
   let post: ActionPost | null = null;
   const listen = (request: { method(): string; headers(): Record<string, string>; postData(): string | null }) => {
@@ -47,9 +48,10 @@ async function save(owner: Dashboard, values: { autonomy?: string; maxRunning?: 
   const outcome = form.locator("[role=status]:not(svg), [role=alert]").filter({ hasNotText: /^(Saving…|Unsaved changes)$/ }).first();
   await outcome.waitFor();
   page.off("request", listen);
+  const text = await outcome.innerText();
   const focused = await page.evaluate("document.activeElement?.getAttribute('aria-label')");
-  if (focused !== `Save policy of ${repo}`) throw new Error(`a policy save dropped focus from its Save button to ${String(focused)}`);
-  return { outcome: await outcome.innerText(), post };
+  if (text === "Saved." && focused !== `Save policy of ${repo}`) throw new Error(`a policy save dropped focus from its Save button to ${String(focused)}`);
+  return { outcome: text, post };
 }
 
 /** The policy revision a page loaded now would send: the stream version of the newest policy change. */
@@ -117,6 +119,28 @@ try {
   const bugbotHelp = await form.getByText(/If Bugbot never reviews a PR/).innerText();
   expect(bugbotHelp.includes("hands it to you 10 minutes after its latest commit"), "the toggle's help says a PR Bugbot never reviews is handed over after 10 minutes", { bugbotHelp });
 
+  const branchRow = () => rows(`select r.default_branch || '|' || coalesce(p.branch, '-') || '|' || coalesce(p.main_sha, '-') from repos r left join repo_recipes p on p.repo = r.full_name where r.full_name = '${repo}'`);
+  const branchField = form.getByRole("textbox", { name: "Default branch" });
+  expect((await branchField.inputValue()) === "main", "the form shows main as the default branch");
+  const missing = await save(owner, { branch: "develop" });
+  const refusal = await form.getByText(/has no branch/).innerText();
+  expect(missing.outcome === "Not saved." && refusal.includes(`${repo} has no branch develop`), "a branch GitHub does not have is refused under its field", { outcome: missing.outcome, refusal });
+  expect((await branchRow()).startsWith("main|"), "the refused branch wrote nothing", { row: await branchRow() });
+  await owner.capture("02e-branch-missing", POLICY_FORM);
+  const recipe = { ".factory/setup.json": JSON.stringify({ setup: ["true"], checks: {} }) };
+  // The action post replayed below was sent while the default was still main, so main has to exist by then.
+  served.github.pushAsHuman(repo, "main", recipe);
+  const develop = served.github.pushAsHuman(repo, "develop", { ...recipe, "DEVELOP.md": "develop\n" });
+  const moved = await save(owner, { branch: "develop" });
+  expect(moved.outcome === "Saved.", "a branch GitHub has is saved as the repo's default", { outcome: moved.outcome });
+  await owner.capture("02f-branch-saved", POLICY_FORM);
+  const readBy = Date.now() + 30_000;
+  while ((await branchRow()) !== `develop|develop|${develop}` && Date.now() < readBy) await Bun.sleep(500);
+  expect((await branchRow()) === `develop|develop|${develop}`, "the save started a recipe read that recorded develop's commit", { row: await branchRow() });
+  await page.goto(reposPath(repo));
+  await page.locator(`[data-repo-card="${repo}"]`).getByText(`on develop at ${develop.slice(0, 7)}`).waitFor();
+  await owner.capture("02g-recipe-on-develop", `[data-repo-card="${repo}"]`);
+
   const tabB = await page.context().newPage();
   await tabB.goto(new URL(reposPath(repo), owner.base).toString());
   const inA = await save(owner, { autonomy: "auto" });
@@ -157,6 +181,7 @@ try {
     "the activity row says what changed",
   );
   expect(activity.some((line) => line.includes("Require Bugbot review: Off → On")), "the activity row says the Bugbot requirement turned on");
+  expect(activity.some((line) => line.includes("Default branch: main → develop")), "the activity row says the default branch moved");
   await owner.capture("04-activity", "main");
 
   if (!saved.post) throw new Error("the save sent no server action post to replay");

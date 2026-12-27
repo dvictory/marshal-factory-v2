@@ -15,7 +15,7 @@
 
 You file a ticket from the dashboard, label a GitHub or Linear issue `factory`, or type `/factory` in Slack. The factory then starts a fresh [Incus](https://linuxcontainers.org/incus/) sandbox for it on your own machine, clones the repo on its own branch, and runs a coding agent there: Claude Code, Codex, Cursor or Grok Build. The agent plans, implements and verifies the change. Every step, tool call and dollar streams live to the dashboard. When the agent needs a decision, the question lands in your Inbox (and in Slack or on the Linear issue), and the agent continues once you answer. You can steer it mid-run, or take the job over yourself.
 
-When the work is done, the factory pushes the branch and opens a pull request. In a repo you set to **Auto**, it merges the PR once your required checks are green and the agent is confident it built what the ticket asked for, and reverts the merge if it turns `main` red. Everything else is handed to you to review and merge.
+When the work is done, the factory pushes the branch and opens a pull request. In a repo you set to **Auto**, it merges the PR into the repo's default branch once your required checks are green and the agent is confident it built what the ticket asked for, and reverts the merge if it turns that branch red. Everything else is handed to you to review and merge.
 
 <p align="center"><img src="docs/images/live-run.gif" alt="A job running live: the plan fills in, tool calls stream in, the cost ticks up" width="900"></p>
 
@@ -78,7 +78,7 @@ Follow the numbers for one ticket's path to a merged pull request.
 - **One sandbox per job.** Each job gets its own container (or KVM virtual machine) with fixed memory and CPU, cloned in moments from a ZFS snapshot. A warm snapshot per repo means setup runs once.
 - **Watch it live.** The plan, every tool call, the diff and the running cost, pushed to the page as they happen.
 - **Step in at any point.** Answer a question, steer the agent mid-turn, interrupt it, or take the job over and finish it yourself.
-- **Merges you can trust.** Per repo autonomy (**Off**, **Trial**, **Auto**). Auto merges only green, conflict-free PRs the agent is confident about, and reverts a merge that turns `main` red. Trial records what it would have done.
+- **Merges you can trust.** Per repo autonomy (**Off**, **Trial**, **Auto**). Auto merges only green, conflict-free PRs the agent is confident about, and reverts a merge that turns the default branch red. Trial records what it would have done.
 - **Every step on the record.** An append-only event log you can replay. The board, the timeline and the spend are rebuilt from it.
 - **Your team, your hardware.** Invite members with roles. Sign in with GitHub or a passkey. Credentials are sealed with a key that only your host holds.
 
@@ -102,7 +102,7 @@ Follow the numbers for one ticket's path to a merged pull request.
 - **Answer.** When an agent asks, the question shows in your Inbox, on Home and on the job. Reply there, in Slack or on the Linear issue.
 - **Steer or take over.** On a running job, type into the steer box to redirect the agent, or press **Take over** to drive the job yourself.
 - **Review.** A PR the factory doesn't merge on its own waits in your Inbox. Merge it from the dashboard or on GitHub.
-- **Tune it.** **Settings** sets the default harness and model and how many jobs run at once. Each repo on **Repositories** sets its own autonomy, harness and cap.
+- **Tune it.** **Settings** sets the default harness and model and how many jobs run at once. Each repo on **Repositories** sets its own default branch, autonomy, harness and cap.
 
 ## Install on Ubuntu
 
@@ -179,7 +179,7 @@ The Setup page also lists two optional steps, **Connect Linear** (`/setup/linear
 - **The sandbox is untrusted.** Agent code runs in its own sandbox per job, with memory, CPU and disk limits. It has no route to the internet or your LAN: the egress gateway forwards only the hosts the job's policy lists. The driver inside it never sees the database, the GitHub write token or the server's model key. A Claude turn on that key goes through the factory's proxy with a per-turn token.
 - **Secrets stay sealed.** Provider credentials and the GitHub App key are encrypted with `FACTORY_ENCRYPTION_KEY`. The dashboard never unseals them.
 - **Every action checks who you are.** Every server action authorizes first. Only the owner changes how much the factory may merge on its own.
-- **Merges have hard limits.** The factory merges only its own PRs against `main`, with green required checks and no foreign commits, and never a change to `.github/` or the repo's recipe without you.
+- **Merges have hard limits.** The factory merges only its own PRs, and only into the branch the job started from, with green required checks and no foreign commits, and never a change to `.github/` or the repo's recipe without you.
 
 ## Develop locally
 

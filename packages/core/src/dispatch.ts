@@ -132,14 +132,14 @@ export const commandRunKey = (command: CommandId): string => `runCommand:${comma
 /** One runChecks run per PR head of an attempt: a reactor that asks again gets the first run back. */
 export const checksKey = (job: JobId, attempt: AttemptNumber, sha: string): string => `checks:${job}:${attempt}:${sha}`;
 
-/** What starts a read of a repo's recipe: a push to main, a person on /repos, or reconcile finding a repo never read. */
-export type SyncRepoTrigger = { cause: "push"; sha: string } | { cause: "request"; id: string } | { cause: "reconcile"; at: Date };
+/** What starts a read of a repo's recipe: a push to its default branch, a person on /repos, or reconcile finding a repo never read. */
+export type SyncRepoTrigger = { cause: "push"; branch: string; sha: string } | { cause: "request"; id: string } | { cause: "reconcile"; at: Date };
 
 /** Reconcile retries an unread repo at most once a bucket, so a read still running is not started again each minute. */
 export const SYNC_RECONCILE_BUCKET_MS = 10 * 60_000;
 
 export function syncRepoKey(repo: RepoFullName, trigger: SyncRepoTrigger): string {
-  const id = trigger.cause === "push" ? trigger.sha : trigger.cause === "request" ? trigger.id : String(Math.floor(trigger.at.getTime() / SYNC_RECONCILE_BUCKET_MS));
+  const id = trigger.cause === "push" ? `${trigger.branch}:${trigger.sha}` : trigger.cause === "request" ? trigger.id : String(Math.floor(trigger.at.getTime() / SYNC_RECONCILE_BUCKET_MS));
   return `syncRepo:${repo}:${trigger.cause}:${id}`;
 }
 

@@ -105,6 +105,14 @@ describeDb("the Repositories page's actions", () => {
     expect(starts).toEqual([{ task: "syncRepo", args: [{ repo: "acme/web" }], key: `syncRepo:acme/web:request:${REQUEST}` }]);
   });
 
+  test("Add takes the branch GitHub calls the repo's default, or main when jobs could not work from it", async () => {
+    github.defaultBranches.set("acme/web", "develop");
+    github.defaultBranches.set("Acme/API", "factory/odd");
+    await redirectOf(addRepository(form({ repo: "acme/web" })));
+    await redirectOf(addRepository(form({ repo: "Acme/API" })));
+    expect(Object.fromEntries((await listRepos(database!.db)).map((row) => [row.fullName, row.policy.defaultBranch]))).toEqual({ "acme/web": "develop", "Acme/API": "main" });
+  });
+
   test("Add still registers the repo when the recipe read does not start", async () => {
     startRefusal = new Error("the queue is down");
     expect(await redirectOf(addRepository(form({ repo: "acme/web" })))).toBe("/repos?result=added&repo=acme%2Fweb");
@@ -135,7 +143,7 @@ describeDb("the Repositories page's actions", () => {
     await redirectOf(addRepository(form({ repo: "acme/web" })));
     starts = [];
     expect(await redirectOf(rebuildWarmSnapshot(form({ repo: "acme/web" })))).toBe("/repos?result=warm_no_recipe&repo=acme%2Fweb");
-    await recordRecipeRead(database!.db, web, "f".repeat(40), { kind: "ok", recipe: { setup: ["true"], checks: {} } }, new Date(), "a".repeat(64));
+    await recordRecipeRead(database!.db, web, { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe: { setup: ["true"], checks: {} } }, new Date(), "a".repeat(64));
     expect(await redirectOf(rebuildWarmSnapshot(form({ repo: "acme/web", requestId: REQUEST })))).toBe("/repos?result=warm_rebuilding&repo=acme%2Fweb");
     expect(starts).toEqual([{ task: "buildWarmSnapshot", args: [{ repo: "acme/web", rebuild: true }], key: `buildWarmSnapshot:rebuild:${REQUEST}` }]);
     startRefusal = new Error("the queue is down");
@@ -259,7 +267,7 @@ describeDb("the Repositories page's actions", () => {
       expect(await saveSecret(IDLE, form({ repo: "acme/web", name: "A".repeat(80), value: VALUE }))).toEqual(refused("name", "at most"));
       expect(await saveSecret(IDLE, form({ repo: "acme/web", name: "API_TOKEN", value: `${VALUE}\nsecond` }))).toEqual(refused("value", "one line"));
       expect(await saveSecret(IDLE, form({ repo: "acme/web", name: "API_TOKEN", value: "" }))).toEqual(refused("value", "one line"));
-      await recordRecipeRead(database!.db, RepoFullName.parse("acme/web"), "f".repeat(40), { kind: "ok", recipe: { setup: ["true"], checks: {}, env: [{ name: "API_TOKEN", purpose: "", required: true }] } }, new Date(), null);
+      await recordRecipeRead(database!.db, RepoFullName.parse("acme/web"), { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe: { setup: ["true"], checks: {}, env: [{ name: "API_TOKEN", purpose: "", required: true }] } }, new Date(), null);
       expect(await saveSecret(IDLE, form({ repo: "acme/web", name: "OTHER", value: VALUE }))).toEqual(refused("name", "recipe does not list OTHER"));
       expect(await saved()).toEqual([]);
       expect(await saveSecret(IDLE, form({ repo: "acme/web", name: "API_TOKEN", value: VALUE }))).toEqual(savedNote("API_TOKEN"));

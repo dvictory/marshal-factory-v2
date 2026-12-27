@@ -108,6 +108,8 @@ export class FakeGitHub {
   /** Installations an owner suspended: GitHub still lists them, with `suspended_at`, and refuses to mint their tokens. */
   readonly suspended = new Set<number>();
   readonly privateRepos = new Set<string>();
+  /** What GitHub calls each repo's default branch; one not named here has main. */
+  readonly defaultBranches = new Map<string, string>();
   readonly blobs = new Map<string, Buffer>();
   readonly trees = new Map<string, Map<string, Entry>>();
   readonly commits = new Map<string, Commit>();
@@ -669,7 +671,7 @@ export class FakeGitHub {
     const reached = [...this.installations.keys()].filter((repo) => this.reaches(token, repo)).sort();
     const perPage = Number(params.get("per_page") ?? 30);
     const page = Number(params.get("page") ?? 1);
-    const repositories = reached.slice((page - 1) * perPage, page * perPage).map((full_name) => ({ full_name, name: full_name.split("/")[1], private: this.privateRepos.has(full_name) }));
+    const repositories = reached.slice((page - 1) * perPage, page * perPage).map((full_name) => ({ full_name, name: full_name.split("/")[1], private: this.privateRepos.has(full_name), default_branch: this.defaultBranches.get(full_name) ?? "main" }));
     return [200, { total_count: reached.length, repository_selection: token.repositories === "all" ? "all" : "selected", repositories }];
   }
 

@@ -70,7 +70,7 @@ describeDb("runChecks against Postgres, a local sandbox and a git server", () =>
     for (const [name, recipe] of Object.entries(RECIPES)) {
       const repo = RepoFullName.parse(`acme/checks-${name}`);
       await seedRepo(pg.db, repo);
-      await recordRecipeRead(pg.db, repo, "f".repeat(40), { kind: "ok", recipe }, new Date(), null);
+      await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe }, new Date(), null);
     }
     await seedRepo(pg.db, RepoFullName.parse("acme/checks-none"));
     await saveRepoSecret(pg.db, KEYS, { repo: RepoFullName.parse("acme/checks-mixed"), name: "API_TOKEN", value: TOKEN_SECRET, by: actorOf("owner1"), requestId: randomUUID() });

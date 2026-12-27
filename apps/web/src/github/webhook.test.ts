@@ -1,5 +1,5 @@
-import { AttemptNumber, AS_FACTORY, HINT_BUCKET_MS, jobId, RepoFullName, reportMoveId, type TaskStarter, TurnId } from "@factory/core";
-import { append, attemptStream, claimJob, createDatabase, type Database, dueWakes, insertEvents, isEnabledRepo, jobStream, schema, seedRepo } from "@factory/db";
+import { actorOf, AttemptNumber, AS_FACTORY, DEFAULT_REPO_POLICY, HINT_BUCKET_MS, jobId, RepoFullName, reportMoveId, type TaskStarter, TurnId } from "@factory/core";
+import { append, attemptStream, claimJob, createDatabase, type Database, dueWakes, insertEvents, isEnabledRepo, jobStream, schema, seedRepo, setRepoPolicy } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { attemptStarted, jobClaimed, prOpened } from "@factory/events";
 import { describeDb, freshDatabase, type TestDatabase, webhookRequest } from "@factory/testing";
@@ -152,7 +152,7 @@ describeDb("POST /api/github/webhook", () => {
 
   test("a push to main of a registered repo starts one recipe read keyed by its sha, though its file list leaves the recipe out", async () => {
     const after = "1".repeat(40);
-    expect(await pushed(pushTo(REPO, "refs/heads/main", after), randomUUID())).toEqual([`syncRepo:${REPO}:push:${after}`]);
+    expect(await pushed(pushTo(REPO, "refs/heads/main", after), randomUUID())).toEqual([`syncRepo:${REPO}:push:main:${after}`]);
     expect(await pushed(pushTo("acme/unregistered", "refs/heads/main", "2".repeat(40)), randomUUID()), "an unregistered repo").toEqual([]);
   });
 
@@ -160,7 +160,16 @@ describeDb("POST /api/github/webhook", () => {
     const after = "3".repeat(40);
     const delivery = randomUUID();
     expect(await pushed(pushTo(REPO, "refs/heads/main", after), delivery, { afterResponse: () => {} }), "the first try dies before its after-response work").toEqual([]);
-    expect(await pushed(pushTo(REPO, "refs/heads/main", after), delivery)).toEqual([`syncRepo:${REPO}:push:${after}`]);
+    expect(await pushed(pushTo(REPO, "refs/heads/main", after), delivery)).toEqual([`syncRepo:${REPO}:push:main:${after}`]);
+  });
+
+  test("a repo whose owner set another default branch reads its recipe on a push there, and not on a push to main", async () => {
+    const develop = RepoFullName.parse("acme/on-develop");
+    await seedRepo(pg.db, develop);
+    await setRepoPolicy(pg.db, { repo: develop, next: { ...DEFAULT_REPO_POLICY, defaultBranch: "develop" }, by: actorOf("owner1"), requestId: randomUUID() });
+    const after = "5".repeat(40);
+    expect(await pushed(pushTo(develop, "refs/heads/develop", after), randomUUID())).toEqual([`syncRepo:${develop}:push:develop:${after}`]);
+    expect(await pushed(pushTo(develop, "refs/heads/main", after), randomUUID())).toEqual([]);
   });
 
   test("a push to another branch starts no recipe read", async () => {

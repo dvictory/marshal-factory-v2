@@ -56,7 +56,7 @@ describeDb("a stop that cannot finish has a deadline (#57)", () => {
     for (const fact of facts) expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, turn), fact)).toBe("recorded");
   };
   const attached: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-stopdead", recipeHash: null },
+    { kind: "sandbox_reserved", name: "fx-stopdead", recipeHash: null, baseBranch: "main" },
     { kind: "sandbox_attached", name: "fx-stopdead", sandboxId, snapshotId: SnapshotId.parse("snp-stopdead1"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/stopdead", baseSha: "e".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

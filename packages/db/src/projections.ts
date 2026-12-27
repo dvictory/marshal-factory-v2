@@ -1,5 +1,5 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/projections.ts@21ce196
-import { foldReactorFailure, agentQuestionId, supersededHead, type AttemptNumber, attemptOfMergeId, canTurnTransition, endsHold, mergeEffectId, type LoopRounds, NO_ROUNDS, factoryQuestionId, JobId, OUTCOMES, reportPlace, sourceOf, summarize, TurnId, type TurnState } from "@factory/core";
+import { DEFAULT_BRANCH, foldReactorFailure, agentQuestionId, supersededHead, type AttemptNumber, attemptOfMergeId, canTurnTransition, endsHold, mergeEffectId, type LoopRounds, NO_ROUNDS, factoryQuestionId, JobId, OUTCOMES, reportPlace, sourceOf, summarize, TurnId, type TurnState } from "@factory/core";
 import {
   agentUsage,
   driverFinished,
@@ -322,8 +322,10 @@ const attemptsProjection: Projection = {
         if (retry) await tx.update(attempts).set({ keepUntil: new Date(retry.keepSandboxUntil) }).where(and(eq(attempts.job, job), eq(attempts.n, retry.of)));
         return;
       }
-      case sandboxReserved.type:
-        return set({ sandboxName: sandboxReserved.payload.parse(event.payload).name });
+      case sandboxReserved.type: {
+        const { name, base_branch = DEFAULT_BRANCH } = sandboxReserved.payload.parse(event.payload);
+        return set({ sandboxName: name, baseBranch: base_branch });
+      }
       case sandboxAttached.type: {
         const { sandbox_id, snapshot_id } = sandboxAttached.payload.parse(event.payload);
         return set({ sandboxId: sandbox_id, snapshotId: snapshot_id });

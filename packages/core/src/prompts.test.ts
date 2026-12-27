@@ -95,7 +95,7 @@ describe("composeStartPrompt", () => {
     expect(prompt.startsWith("Create hello.txt\n\n")).toBe(true);
     expect(prompt).toContain("This is attempt 2 of this job. Attempt 1 ended because a turn failed: the agent failed.");
     expect(prompt).toContain("#12 https://github.com/acme/web/pull/12");
-    expect(prompt).toContain("Start fresh from main on branch factory/d-abc-a2. Do not reuse attempt 1's branch factory/d-abc.");
+    expect(prompt).toContain("Start fresh from the commit that is checked out, on branch factory/d-abc-a2. Do not reuse attempt 1's branch factory/d-abc.");
     expect(prompt).toContain("> Use the v2 API.");
   });
 
@@ -108,14 +108,14 @@ describe("composeStartPrompt", () => {
   test("a task at TASK_MAX with a full note still fits PROMPT_MAX", () => {
     const long = composeStartPrompt({ task: "x".repeat(16_000) }, { ...brief, retry: briefOf({ ...record, note: "n\n".repeat(2_000) }, two, "d-abc") });
     expect(long.length).toBeLessThanOrEqual(PROMPT_MAX);
-    expect(long).toContain("Start fresh from main on branch factory/d-abc-a2.");
+    expect(long).toContain("Start fresh from the commit that is checked out, on branch factory/d-abc-a2.");
   });
 
   test("a later turn's origin block still carries the retry", () => {
     const job = { task: "Create hello.txt", branch: "factory/d-abc-a2", attempt: brief };
     expect(composeTurnPrompt({ kind: "steer", message: "go on", job })).toContain("This is attempt 2 of this job.");
     expect(composeTurnPrompt({ kind: "steer", message: "go on", job })).toContain("> Use the v2 API.");
-    expect(composeTurnPrompt({ kind: "conflict", loop: { pr: 13, round: 1, of: 3 }, job })).toContain("This is attempt 2 of this job.");
+    expect(composeTurnPrompt({ kind: "conflict", loop: { pr: 13, round: 1, of: 3 }, baseBranch: "main", job })).toContain("This is attempt 2 of this job.");
   });
 
   test("a newline-heavy note at its limit still fits a steer turn at its limits", () => {

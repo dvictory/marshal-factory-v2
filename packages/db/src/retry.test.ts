@@ -46,7 +46,7 @@ describeDb("Retry job on Postgres", () => {
     const c = await claim();
     const sandboxId = SandboxId.parse(`sbx-${randomUUID().slice(0, 8)}`);
     for (const fact of [
-      { kind: "sandbox_reserved", name: "fx-retry", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-retry", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-retry", sandboxId, snapshotId: SnapshotId.parse("snp-retry1"), credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/retry", baseSha: "d".repeat(40), mode: "clone" },
       { kind: "turn_started", runId: "trn-1", sandboxId, deadline: new Date(Date.now() + 60_000), credential: "proxy" },

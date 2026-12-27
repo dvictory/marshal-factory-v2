@@ -193,7 +193,7 @@ describeDb("ingest a GitHub issue", () => {
 
   const sandboxId = SandboxId.parse("sbx-ingest");
   const started: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-ingest", recipeHash: null },
+    { kind: "sandbox_reserved", name: "fx-ingest", recipeHash: null, baseBranch: "main" },
     { kind: "sandbox_attached", name: "fx-ingest", sandboxId, snapshotId: SnapshotId.parse("snp-ingest"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/ingest", baseSha: "e".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

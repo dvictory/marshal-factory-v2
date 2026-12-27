@@ -16,6 +16,7 @@ const verdict = (bugbot: MergeInput["pr"]["bugbot"], waitedMs: number) =>
     pr: { headSha: HEAD, draft: false, mergeable: "mergeable", checks: { kind: "read", value: { kind: "success", names: ["test"] } }, bugbot, baseRef: "main", author: "marshal-factory[bot]", reviews: [], files: [], filesTruncated: false },
     headOwned: true,
     purpose: "work",
+    baseBranch: "main",
     assessment: { recommendation: "merge", interpretation: "Rename it.", assumptions: [], confidence: { confident: true } },
     limits: [],
     refused: null,

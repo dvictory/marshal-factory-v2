@@ -135,7 +135,7 @@ describeDb("turn storage on Postgres", () => {
 
   describe("recordTurnFact", () => {
     const facts: TurnFact[] = [
-      { kind: "sandbox_reserved", name: "fx-x", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-x", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-x", sandboxId, snapshotId, credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/x", baseSha: "a".repeat(40), mode: "scratch" },
       { kind: "turn_started", runId: "trn-1", sandboxId, deadline: new Date("2026-11-24T15:00:00Z"), credential: "proxy" },
@@ -193,7 +193,7 @@ describeDb("turn storage on Postgres", () => {
       const recipe = RecipeHash.parse("b".repeat(64));
       const failed = { ok: false, exitCode: 20, step: "a setup command failed", excerpt: "== setup 1 exited 1" } as const;
       const record = async (fact: TurnFact) => recordTurnFact(pg.db, await loadTurnProgress(pg.db, c.turn), fact);
-      expect(await record({ kind: "sandbox_reserved", name: "fx-setup", recipeHash: recipe })).toBe("recorded");
+      expect(await record({ kind: "sandbox_reserved", name: "fx-setup", recipeHash: recipe, baseBranch: "main" })).toBe("recorded");
       expect((await loadTurnProgress(pg.db, c.turn)).setup).toEqual({ state: "pending", recipe });
       for (const fact of facts.slice(1, 3)) expect(await record(fact)).toBe("recorded");
       expect(await record({ kind: "workspace_set_up", result: failed })).toBe("recorded");
@@ -249,7 +249,7 @@ describeDb("turn storage on Postgres", () => {
     test("rebuild reproduces the attempts and turns rows of a full turn", async () => {
       const c = await claim();
       for (const fact of [
-        { kind: "sandbox_reserved", name: "fx-y", recipeHash: null },
+        { kind: "sandbox_reserved", name: "fx-y", recipeHash: null, baseBranch: "main" },
         { kind: "sandbox_attached", name: "fx-y", sandboxId, snapshotId, credential: "proxy" },
         { kind: "workspace_prepared", path: "/workspace/y", baseSha: "b".repeat(40), mode: "scratch" },
         { kind: "turn_started", runId: "trn-3", sandboxId, deadline: new Date("2026-11-24T15:00:00Z"), credential: "proxy" },
@@ -368,7 +368,7 @@ describeDb("turn storage on Postgres", () => {
     async function doneTurn() {
       const c = await claim();
       for (const fact of [
-        { kind: "sandbox_reserved", name: "fx-pr", recipeHash: null },
+        { kind: "sandbox_reserved", name: "fx-pr", recipeHash: null, baseBranch: "main" },
         { kind: "sandbox_attached", name: "fx-pr", sandboxId, snapshotId, credential: "proxy" },
         { kind: "workspace_prepared", path: "/workspace/pr", baseSha: "c".repeat(40), mode: "clone" },
       ] satisfies TurnFact[]) {
@@ -517,7 +517,7 @@ describeDb("turn storage on Postgres", () => {
     test("a non-Claude turn records its own share of the agent's cumulative session cost, and a new session starts from 0", async () => {
       const c = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo, claimedBy: "owner", harness: "codex" }, NO_LIMIT).then(started);
       for (const fact of [
-        { kind: "sandbox_reserved", name: "fx-cost", recipeHash: null },
+        { kind: "sandbox_reserved", name: "fx-cost", recipeHash: null, baseBranch: "main" },
         { kind: "sandbox_attached", name: "fx-cost", sandboxId, snapshotId, credential: "api_key" },
         { kind: "workspace_prepared", path: "/workspace/cost", baseSha: "b".repeat(40), mode: "scratch" },
       ] satisfies TurnFact[]) {
@@ -542,7 +542,7 @@ describeDb("turn storage on Postgres", () => {
     test("a subscription turn records no cost and is left out of every dollar sum even while the agent reports an estimate, and keeps its tokens", async () => {
       const c = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo, claimedBy: "owner", harness: "codex" }, NO_LIMIT).then(started);
       for (const fact of [
-        { kind: "sandbox_reserved", name: "fx-sub", recipeHash: null },
+        { kind: "sandbox_reserved", name: "fx-sub", recipeHash: null, baseBranch: "main" },
         { kind: "sandbox_attached", name: "fx-sub", sandboxId, snapshotId, credential: "subscription" },
         { kind: "workspace_prepared", path: "/workspace/sub", baseSha: "b".repeat(40), mode: "scratch" },
       ] satisfies TurnFact[]) {
@@ -565,7 +565,7 @@ describeDb("turn storage on Postgres", () => {
     test("a job whose turns all ran on a subscription shows no dollars on the board, never $0", async () => {
       const c = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo, claimedBy: "owner", harness: "claude" }, NO_LIMIT).then(started);
       for (const fact of [
-        { kind: "sandbox_reserved", name: "fx-sub-only", recipeHash: null },
+        { kind: "sandbox_reserved", name: "fx-sub-only", recipeHash: null, baseBranch: "main" },
         { kind: "sandbox_attached", name: "fx-sub-only", sandboxId, snapshotId, credential: "subscription" },
         { kind: "workspace_prepared", path: "/workspace/sub-only", baseSha: "b".repeat(40), mode: "scratch" },
       ] satisfies TurnFact[]) {

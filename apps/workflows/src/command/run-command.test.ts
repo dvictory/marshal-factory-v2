@@ -19,7 +19,7 @@ const WORKSPACE = "/workspace/command";
 const RLO = String.fromCodePoint(0x202e);
 
 const attached: TurnFact[] = [
-  { kind: "sandbox_reserved", name: "fx-command", recipeHash: null },
+  { kind: "sandbox_reserved", name: "fx-command", recipeHash: null, baseBranch: "main" },
   { kind: "sandbox_attached", name: "fx-command", sandboxId, snapshotId: SnapshotId.parse("snp-command1"), credential: "proxy" },
   { kind: "workspace_prepared", path: WORKSPACE, baseSha: "e".repeat(40), mode: "clone" },
   { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

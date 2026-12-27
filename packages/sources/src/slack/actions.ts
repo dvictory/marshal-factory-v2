@@ -51,7 +51,7 @@ export function inboxControls(item: InboxItem, rowId: string): { inputs: SlackBl
         buttons.push(
           pressButton("approve_merge", "Approve and merge", {
             style: "primary",
-            confirm: { title: plain("Approve and merge?"), text: { type: "mrkdwn", text: "The factory merges the pull request the way it merges on its own, then watches main." }, confirm: plain("Approve and merge"), deny: plain("Cancel") },
+            confirm: { title: plain("Approve and merge?"), text: { type: "mrkdwn", text: "The factory merges the pull request the way it merges on its own, then watches its checks." }, confirm: plain("Approve and merge"), deny: plain("Cancel") },
           }),
         );
         break;
