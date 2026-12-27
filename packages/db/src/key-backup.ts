@@ -9,7 +9,7 @@ import { accountStream } from "./streams";
 
 const KEY = "key_backup.confirmed";
 
-/** When the owner confirmed they saved FACTORY_ENCRYPTION_KEY outside Render; null before. */
+/** When the owner confirmed they saved FACTORY_ENCRYPTION_KEY off the host; null before. */
 export async function keyBackupConfirmedAt(db: Queryable): Promise<Date | null> {
   const [row] = await db.select({ at: events.createdAt }).from(events).where(eq(events.idempotencyKey, KEY));
   return row?.at ?? null;

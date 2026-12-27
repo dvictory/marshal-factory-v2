@@ -23,7 +23,7 @@ mock.module("../../../services", () => ({
   },
   tasks: async () => ({
     start: async (task: string, args: unknown[], key: string) => {
-      if (startFails) throw new Error("Render answered 503");
+      if (startFails) throw new Error("the queue is down");
       started.push({ task, args, key });
       return { runId: `trn-${started.length}` };
     },
@@ -84,7 +84,7 @@ describeDb("the dashboard's buildBaseSnapshotAgain action", () => {
     expect(started).toEqual([]);
   });
 
-  test("a start that Render refuses is reported on the page", async () => {
+  test("a start that the queue refuses is reported on the page", async () => {
     await failBuilds(3);
     startFails = true;
     expect(await redirectOf(buildBaseSnapshotAgain())).toBe("/health?base=not_started");

@@ -129,7 +129,7 @@ describeDb("the repo registry on Postgres", () => {
   test("setRepoPolicy writes the row and one repo.policy_changed naming only what changed, in the activity log under the repo", async () => {
     const repo = RepoFullName.parse("acme/policy");
     await seedRepo(pg.db, repo);
-    const next: RepoPolicy = { autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: true };
+    const next: RepoPolicy = { autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: true, defaultBranch: "main" };
     const requestId = randomUUID();
     expect(await setRepoPolicy(pg.db, { repo, next, by: OWNER, requestId })).toEqual({ kind: "changed", policy: next, revision: 1 });
     expect(await listRepos(pg.db)).toEqual([{ fullName: repo, enabled: true, policy: next }]);

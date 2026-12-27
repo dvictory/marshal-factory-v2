@@ -19,7 +19,7 @@ const WORKSPACE = "/workspace/command";
 const RLO = String.fromCodePoint(0x202e);
 
 const attached: TurnFact[] = [
-  { kind: "sandbox_reserved", name: "fx-command", recipeHash: null },
+  { kind: "sandbox_reserved", name: "fx-command", recipeHash: null, baseBranch: "main" },
   { kind: "sandbox_attached", name: "fx-command", sandboxId, snapshotId: SnapshotId.parse("snp-command1"), credential: "proxy" },
   { kind: "workspace_prepared", path: WORKSPACE, baseSha: "e".repeat(40), mode: "clone" },
   { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
@@ -234,7 +234,7 @@ describeDb("runCommand against Postgres", () => {
       return -1;
     };
     const after = stopper();
-    expect(await runCommand(commandDeps(verbKilled, tasks, { stop: after.stop }), RunCommandInput.parse({ job: c.job, attempt: c.attempt, id: killed })), "Render answers -1 when the driver verb itself was killed").toMatchObject({
+    expect(await runCommand(commandDeps(verbKilled, tasks, { stop: after.stop }), RunCommandInput.parse({ job: c.job, attempt: c.attempt, id: killed })), "the sandbox host answers -1 when the driver verb itself was killed").toMatchObject({
       outcome: "lost",
       exitCode: null,
     });

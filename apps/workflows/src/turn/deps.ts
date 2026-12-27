@@ -39,6 +39,8 @@ export interface LlmAccess {
   baseUrl: string;
   tokenFor: (turn: TurnId) => string;
   openCallWaitMs: number;
+  /** Whether the proxy has a key to send, so a harness with no connection can run on it. */
+  serverKey: () => Promise<boolean>;
 }
 
 export interface ConnectionStore {

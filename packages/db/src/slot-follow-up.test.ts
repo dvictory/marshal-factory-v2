@@ -15,7 +15,7 @@ import { loadTurnProgress, recordTurnFact, type TurnFact } from "./turns";
 const repo = RepoFullName.parse("acme/web");
 const sandboxId = SandboxId.parse("sbx-slots1");
 const started_: TurnFact[] = [
-  { kind: "sandbox_reserved", name: "fx-slots", recipeHash: null },
+  { kind: "sandbox_reserved", name: "fx-slots", recipeHash: null, baseBranch: "main" },
   { kind: "sandbox_attached", name: "fx-slots", sandboxId, snapshotId: SnapshotId.parse("snp-slots1"), credential: "proxy" },
   { kind: "workspace_prepared", path: "/workspace/slots", baseSha: "c".repeat(40), mode: "clone" },
   { kind: "turn_started", runId: "trn-1", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

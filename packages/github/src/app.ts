@@ -59,7 +59,7 @@ export type Installations = z.infer<typeof Installations>;
 
 const InstallationRepositories = z.object({
   total_count: z.number().int().nonnegative(),
-  repositories: z.array(z.object({ full_name: RepoFullName, private: z.boolean() })),
+  repositories: z.array(z.object({ full_name: RepoFullName, private: z.boolean(), default_branch: z.string() })),
 });
 const REPOS_PER_PAGE = 100;
 
@@ -68,6 +68,8 @@ export interface ReachableRepo {
   fullName: RepoFullName;
   installationId: number;
   private: boolean;
+  /** The branch GitHub calls the repo's default. */
+  defaultBranch: string;
 }
 
 export interface InstallationToken {
@@ -139,7 +141,7 @@ export function gitHubApp(credentials: AppCredentials, options: GitHubAppOptions
       for (let page = 1; ; page++) {
         const path = `/installation/repositories?per_page=${REPOS_PER_PAGE}&page=${page}`;
         const { total_count, repositories } = await gitHubCall(fetchFn, { method: "GET", path, authorization: `token ${minted.token}` }, InstallationRepositories);
-        found.push(...repositories.map((repo) => ({ fullName: repo.full_name, installationId, private: repo.private })));
+        found.push(...repositories.map((repo) => ({ fullName: repo.full_name, installationId, private: repo.private, defaultBranch: repo.default_branch })));
         if (repositories.length < REPOS_PER_PAGE || found.length >= total_count) return found;
       }
     } finally {

@@ -55,7 +55,7 @@ describe("parseDelivery", () => {
 
   test("a check that completed hints its head sha even when pull_requests is empty", () => {
     const parsed = delivered("check_run", { action: "completed", check_run: { head_sha: head, pull_requests: [] }, repository });
-    expect(parsed).toMatchObject({ kind: "ok", delivery: { targets: { shas: [head], prNumbers: [], everyPrJob: false } } });
+    expect(parsed).toMatchObject({ kind: "ok", delivery: { targets: { shas: [head], prNumbers: [], pushedBranch: null } } });
     const moved = delivered("check_suite", { action: "completed", check_suite: { head_sha: head, pull_requests: [{ number: 9 }] }, repository });
     expect(moved, "a listed PR is hinted by number, for a head pushed after the projection").toMatchObject({ delivery: { targets: { shas: [head], prNumbers: [9] } } });
     expect(delivered("check_run", { action: "created", check_run: { head_sha: head, pull_requests: [] }, repository }), "a started check changes nothing").toMatchObject({ delivery: { targets: null } });
@@ -74,23 +74,16 @@ describe("parseDelivery", () => {
     }
   });
 
-  test("a push hints every PR job only when it lands on the default branch", () => {
-    expect(delivered("push", { ref: "refs/heads/main", after: head, repository })).toMatchObject({ delivery: { targets: { everyPrJob: true } } });
-    expect(delivered("push", { ref: "refs/heads/factory/FAC-7", after: head, repository })).toMatchObject({ delivery: { targets: null } });
-  });
-
-  test("a push to main names the sha it moved main to, whatever its commits list", () => {
+  test("a push names the branch it landed on and the sha it moved it to, whatever its commits list", () => {
     const commits = [{ added: [], modified: ["README.md"], removed: [] }];
-    expect(delivered("push", { ref: "refs/heads/main", after: head, repository, commits })).toMatchObject({ delivery: { mainPush: head } });
-    expect(delivered("push", { ref: "refs/heads/main", after: head, repository, forced: true, commits: [] })).toMatchObject({ delivery: { mainPush: head } });
-    expect(delivered("push", { ref: "refs/heads/factory/FAC-7", after: head, repository, commits })).toMatchObject({ delivery: { mainPush: null } });
-    expect(delivered("status", { sha: head, repository })).toMatchObject({ delivery: { mainPush: null } });
+    expect(delivered("push", { ref: "refs/heads/main", after: head, repository, commits })).toMatchObject({ delivery: { push: { branch: "main", sha: head }, targets: { pushedBranch: "main" } } });
+    expect(delivered("push", { ref: "refs/heads/release/2.x", after: head, repository, forced: true, commits: [] })).toMatchObject({ delivery: { push: { branch: "release/2.x", sha: head }, targets: { pushedBranch: "release/2.x" } } });
+    expect(delivered("status", { sha: head, repository })).toMatchObject({ delivery: { push: null } });
   });
 
-  test("only a push to main reads the recipe, whatever branch the repo calls its default", () => {
-    const develop = { ...repository, default_branch: "develop" };
-    expect(delivered("push", { ref: "refs/heads/develop", after: head, repository: develop })).toMatchObject({ delivery: { mainPush: null } });
-    expect(delivered("push", { ref: "refs/heads/main", after: head, repository: develop })).toMatchObject({ delivery: { mainPush: head } });
+  test("a push that names no branch hints nothing: a tag, or a branch that was deleted", () => {
+    expect(delivered("push", { ref: "refs/tags/v1", after: head, repository })).toMatchObject({ delivery: { push: null, targets: null } });
+    expect(delivered("push", { ref: "refs/heads/main", after: "0".repeat(40), repository })).toMatchObject({ delivery: { push: null, targets: null } });
   });
 
   const issue = { number: 42, title: "Fix the login bug", body: "It 500s.", labels: [{ name: "factory" }] };

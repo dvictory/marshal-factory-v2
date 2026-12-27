@@ -58,7 +58,7 @@ describeDb("a warm snapshot built in a local sandbox from a real clone", () => {
     origin = new GitHttpRepo("warm", { "README.md": "hello\n", "bun.lock": "lock\n" });
     await seedReadyBaseSnapshot(pg, baseProvision().hash, SandboxGroupId.parse("sbg-local000000000000000"), "snp-local");
     await seedRepo(pg.db, repo);
-    await recordRecipeRead(pg.db, repo, origin.head, { kind: "ok", recipe }, new Date(), "f".repeat(64));
+    await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: origin.head }, { kind: "ok", recipe }, new Date(), "f".repeat(64));
   });
   afterAll(async () => {
     api?.dispose();
@@ -128,7 +128,7 @@ describeDb("a warm snapshot built in a local sandbox from a real clone", () => {
   );
 });
 
-describeDb("warm snapshot builds against Postgres and a fake Render", () => {
+describeDb("warm snapshot builds against Postgres and a fake sandbox host", () => {
   let database: TestDatabase;
   let pg: Database;
   const group = SandboxGroupId.parse(FAKE_DEFAULT_GROUP);
@@ -165,7 +165,7 @@ describeDb("warm snapshot builds against Postgres and a fake Render", () => {
   async function repoWith(recipe: Recipe, warmFiles = "a".repeat(64)) {
     const repo = RepoFullName.parse(`acme/warm-${n++}`);
     await seedRepo(pg.db, repo);
-    await recordRecipeRead(pg.db, repo, "c".repeat(40), { kind: "ok", recipe }, new Date(Date.now() + n * 1_000), warmFiles);
+    await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "c".repeat(40) }, { kind: "ok", recipe }, new Date(Date.now() + n * 1_000), warmFiles);
     return repo;
   }
 
@@ -289,11 +289,11 @@ describeDb("warm snapshot builds against Postgres and a fake Render", () => {
     expect(await getWarmSnapshotBuild(pg.db, stale.lease.id)).toMatchObject({ status: "failed", error: expect.stringContaining("abandoned stale") });
   });
 
-  test("a build for a new key retires the older snapshot and deletes it on Render; a delete Render refuses is retried later", async () => {
+  test("a build for a new key retires the older snapshot and deletes it on the host; a delete the host refuses is retried later", async () => {
     const repo = await repoWith(recipe, "1".repeat(64));
     const first = await buildWarmSnapshot(deps(), { repo, rebuild: false });
     if (first.outcome !== "built") throw new Error("expected a build");
-    await recordRecipeRead(pg.db, repo, "d".repeat(40), { kind: "ok", recipe }, new Date(Date.now() + 3_600_000), "2".repeat(64));
+    await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "d".repeat(40) }, { kind: "ok", recipe }, new Date(Date.now() + 3_600_000), "2".repeat(64));
     api.failNext("snapshots.delete", status(500));
     const second = await buildWarmSnapshot(deps(), { repo, rebuild: false });
     expect(second).toMatchObject({ outcome: "built", retired: 1, deleted: 0 });
@@ -306,7 +306,7 @@ describeDb("warm snapshot builds against Postgres and a fake Render", () => {
     expect(await undeletedWarmSnapshots(pg.db, 10)).toEqual([]);
   });
 
-  test("a job sandbox starts from the warm snapshot, and from the base once Render no longer has it or the recipe differs", async () => {
+  test("a job sandbox starts from the warm snapshot, and from the base once the sandbox host no longer has it or the recipe differs", async () => {
     const repo = await repoWith(recipe);
     const built = await buildWarmSnapshot(deps(), { repo, rebuild: false });
     if (built.outcome !== "built") throw new Error("expected a build");
@@ -331,7 +331,7 @@ describeDb("warm snapshot builds against Postgres and a fake Render", () => {
     api.deleteSnapshot(gone);
   }
 
-  test("a base snapshot Render no longer has retires the base row, leaves no warm row, and never exhausts the warm key", async () => {
+  test("a base snapshot the sandbox host no longer has retires the base row, leaves no warm row, and never exhausts the warm key", async () => {
     const repo = await repoWith(recipe);
     const target = await loadWarmTarget(pg.db, repo);
     if (!target) throw new Error("no target");

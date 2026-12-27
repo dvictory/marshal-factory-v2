@@ -1,0 +1,28 @@
+[Unit]
+Description=Marshal Factory dashboard and model proxy
+After=network-online.target postgresql.service incus.service
+Wants=network-online.target
+
+[Service]
+User=factory
+Group=factory
+WorkingDirectory=/opt/marshal-factory
+Environment=NODE_ENV=production FACTORY_ENV=production PORT=3000
+EnvironmentFile=/etc/marshal-factory/factory.env
+EnvironmentFile=/etc/marshal-factory/incus.env
+EnvironmentFile=/etc/marshal-factory/web.env
+# The one place migrations run. The worker waits for the schema its code expects.
+ExecStartPre=/usr/local/bin/bun run db:migrate
+ExecStart=/usr/local/bin/bun run start:web
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/marshal-factory/apps/web/.next
+
+[Install]
+WantedBy=multi-user.target

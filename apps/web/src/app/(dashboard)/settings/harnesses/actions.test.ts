@@ -25,7 +25,7 @@ mock.module("../../../../services", () => ({
   sealingKey: () => keys,
   tasks: async () => ({
     start: async (task: string, args: unknown[], key: string) => {
-      if (startFails) throw new Error("Render answered 503");
+      if (startFails) throw new Error("the queue is down");
       started.push({ task, args, key });
       return { runId: `trn-${started.length}` };
     },
@@ -155,6 +155,6 @@ describeDb("the Connect screen's saveApiKey action", () => {
     startFails = true;
     expect(await redirectOf(startLogin(providerForm("grok")))).toBe("/settings/harnesses");
     const [fresh] = await database!.db.select().from(schema.connectionLogins).where(eq(schema.connectionLogins.state, "failed"));
-    expect(fresh, "the press that opened the row ends it when the task will not start").toMatchObject({ provider: "grok", error: "Render could not start the sign-in sandbox. Try again." });
+    expect(fresh, "the press that opened the row ends it when the task will not start").toMatchObject({ provider: "grok", error: "The factory could not start the sign-in sandbox. Try again." });
   });
 });

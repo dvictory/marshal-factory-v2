@@ -30,6 +30,7 @@ import { HARNESS_PROFILES, type HarnessProfile, SESSION_META } from "./harness";
 import { follow } from "./follow";
 import { LogWriter } from "./log";
 import { Secrets } from "./secrets";
+import { stopContainers } from "./containers";
 import { killUidProcesses, stopAgent, stopGroup } from "./processes";
 import { type AgentUser, runDriver } from "./shell";
 
@@ -123,6 +124,7 @@ async function start(paths: TurnPaths): Promise<StartResult> {
   if (owner.kind === "dead") return endsWithTerminal(paths.log) ? { kind: "finished" } : { kind: "lost" };
 
   killEscapedProcesses();
+  stopContainers();
   const err = openSync(paths.err, "a", 0o600);
   fchmodSync(err, 0o600);
   const child = spawn(process.execPath, [driverPath, "run", paths.dir.slice(paths.dir.lastIndexOf("/") + 1)], { detached: true, stdio: ["ignore", err, err] });
@@ -226,6 +228,7 @@ async function reap(paths: TurnPaths): Promise<ReapResult> {
   const agent = existsSync(paths.agentPid) ? AgentPid.parse(JSON.parse(readFileSync(paths.agentPid, "utf8"))) : null;
   const owner = ownerState(paths);
   const [stopped, driver] = await Promise.all([agent ? stopAgent(agent, REAP_GRACE_MS) : null, stopGroup(owner.kind === "alive" ? owner.owner.pid : null, REAP_GRACE_MS)]);
+  stopContainers();
   spendQuietly(paths);
   return { agent: stopped?.group ?? "absent", driver, strays: stopped?.strays ?? 0 };
 }

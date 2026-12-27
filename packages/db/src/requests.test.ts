@@ -47,7 +47,7 @@ describeDb("requestTurn on Postgres", () => {
   /** Ends the turn done. By default it reported waiting, so it opens no PR and the next turn may start. */
   async function finish(turn: TurnId, sessionId: string, report: Report | null = WAITING) {
     for (const fact of [
-      { kind: "sandbox_reserved", name: "fx-req", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-req", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-req", sandboxId, snapshotId: SnapshotId.parse("snp-req1"), credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/req", baseSha: "c".repeat(40), mode: "clone" },
     ] satisfies TurnFact[]) {

@@ -43,7 +43,7 @@ describeDb("Retry PR", () => {
   async function failedPr(reason: PrFailure) {
     const claimed = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo: RepoFullName.parse("acme/web"), claimedBy: "owner" }, NO_LIMIT).then(started);
     for (const fact of [
-      { kind: "sandbox_reserved", name: "fx-retry", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-retry", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-retry", sandboxId, snapshotId: SnapshotId.parse("snp-retry"), credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/retry", baseSha: "e".repeat(40), mode: "clone" },
       { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date("2026-11-26T18:00:00Z"), credential: "proxy" },
@@ -105,9 +105,9 @@ describeDb("Retry PR", () => {
     expect(tasks.keys).toEqual([]);
   });
 
-  test("Retry PR still records the intent when Render is unreachable, so the wake row carries it", async () => {
+  test("Retry PR still records the intent when the queue is unreachable, so the wake row carries it", async () => {
     const claimed = await failedPr("not_installed");
-    expect(await retryPr({ db: pg.db, tasks: () => Promise.reject(new Error("Render down")) }, claimed.turn, OWNER)).toEqual({ kind: "retrying" });
+    expect(await retryPr({ db: pg.db, tasks: () => Promise.reject(new Error("the queue is down")) }, claimed.turn, OWNER)).toEqual({ kind: "retrying" });
     expect((await readStream(pg.db, `job:${claimed.job}`)).filter((e) => e.type === "pr_retry.requested")).toHaveLength(1);
   });
 });

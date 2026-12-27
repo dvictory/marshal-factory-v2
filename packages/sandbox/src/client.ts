@@ -1,9 +1,8 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/sandbox/client.ts@21ce196
 import { type GroupLimit, SandboxGroupId, SandboxId, SnapshotId } from "@factory/core";
-import type { SandboxCreateInput, SandboxNetworkPolicy } from "@renderinc/sdk";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
-import { SANDBOX_STATUSES, type SandboxApi, type SandboxStatus, statusOf } from "./api";
+import { SANDBOX_STATUSES, type SandboxApi, type SandboxCreateInput, type SandboxPolicyInput, type SandboxStatus, statusOf } from "./api";
 
 export type NetworkPolicy = { type: "allow-all" } | { type: "deny-all" } | { type: "allow-list"; hosts: readonly string[] };
 
@@ -173,7 +172,7 @@ export class SandboxClient {
     }
   }
 
-  /** `concurrencyLimit` is the group's cap on active sandboxes after Render applies the workspace's own limit. */
+  /** `concurrencyLimit` is the group's hard cap on live sandboxes. */
   async groups(): Promise<SandboxGroup[]> {
     return GroupList.parse(await this.call(() => this.api.listGroups({ limit: 100 }), TRANSIENT)).map((entry) => entry.sandboxGroup);
   }
@@ -181,7 +180,7 @@ export class SandboxClient {
   async defaultGroupId(): Promise<SandboxGroupId> {
     const groups = await this.groups();
     const preset = factoryGroupIn(groups, "default");
-    if (!preset) throw new Error(`none of the workspace's ${groups.length} sandbox groups is the default`);
+    if (!preset) throw new Error(`none of the ${groups.length} sandbox groups is the default`);
     return preset.id;
   }
 
@@ -257,7 +256,7 @@ export class SandboxClient {
     return snapshot;
   }
 
-  /** Null only when Render answers 404: the snapshot was deleted, expired, or is not in that group. Any other failure throws. */
+  /** Null only for a 404: the snapshot was deleted, expired, or is not in that group. Any other failure throws. */
   async getSnapshot(groupId: SandboxGroupId, id: SnapshotId): Promise<SnapshotInfo | null> {
     try {
       return SnapshotRecord.parse(await this.call(() => this.api.snapshots.get({ sandboxGroupId: groupId, snapshotId: id }), TRANSIENT));
@@ -267,7 +266,7 @@ export class SandboxClient {
     }
   }
 
-  /** Render answers 204 for a snapshot already deleted or expired, and a 404 means the same here. Sandboxes created from it keep running. */
+  /** Deleting a snapshot that is already gone succeeds. Sandboxes created from it keep running. */
   async deleteSnapshot(groupId: SandboxGroupId, id: SnapshotId): Promise<void> {
     try {
       await this.call(() => this.api.snapshots.delete({ sandboxGroupId: groupId, snapshotId: id }), TRANSIENT);
@@ -300,7 +299,7 @@ export class SandboxClient {
 export async function withTimeout<T>(pending: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new CallTimedOut(`no answer from Render in ${ms} ms`)), ms);
+    timer = setTimeout(() => reject(new CallTimedOut(`no answer from the sandbox host in ${ms} ms`)), ms);
   });
   try {
     return await Promise.race([pending, expired]);
@@ -312,6 +311,6 @@ export async function withTimeout<T>(pending: Promise<T>, ms: number): Promise<T
 /** Under bun-types, @types/node 26 types AbortSignal instances as `{}`; the runtime object has `aborted`. */
 const isAborted = (signal: AbortSignal): boolean => (signal as unknown as { aborted: boolean }).aborted;
 
-function toApiPolicy(policy: NetworkPolicy): SandboxNetworkPolicy {
+function toApiPolicy(policy: NetworkPolicy): SandboxPolicyInput {
   return policy.type === "allow-list" ? { type: "allow-list", rules: policy.hosts.map((domain) => ({ domain })) } : { type: policy.type };
 }

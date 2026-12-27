@@ -27,7 +27,7 @@ export { repairBoardFacts } from "./board-facts";
 export { checkRebuild, type Projection, ProjectionError, PROJECTIONS, rebuild } from "./projections";
 export { admitLlmCall, closeLlmAccess, type LlmAdmission, type LlmCallEnd, type LlmCallRequest, type LlmCallResult, type LlmRefusal, llmTurnRefusal, llmTurnToken, settleLlmCall, turnOfLlmToken } from "./llm";
 export { type LogEvent, readJob, readStream, streamHead } from "./read";
-export { type AddRepoResult, addRepo, disableRepos, enabledRepo, isEnabledRepo, isRegisteredRepo, jobsAwaitingMerge, listRepoPolicies, listRepos, type RepoPolicyChange, type RepoEnabledResult, type RepoPolicyResult, type RepoRequest, type RepoRow, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
+export { type AddRepoResult, addRepo, disableRepos, enabledRepo, isEnabledRepo, isRegisteredRepo, jobsAwaitingMerge, listRepoPolicies, listRepos, repoDefaultBranch, type RepoPolicyChange, type RepoEnabledResult, type RepoPolicyResult, type RepoRequest, type RepoRow, seedRepo, setRepoEnabled, setRepoPolicy } from "./repos";
 export { listRepoRecipes, loadPinnedRecipe, loadRepoRecipe, noRecipeReadHolds, recipeHashOf, recordRecipeRead, type RepoRecipe, unreadRecipeRepos } from "./recipes";
 export { deleteRepoSecret, listRepoSecrets, type RepoSecret, type RepoSecretChecksResult, type RepoSecretInfo, type RepoSecretRequest, resealRepoSecrets, saveRepoSecret, setRepoSecretChecks, unsealRepoSecrets } from "./repo-secrets";
 export { loadSetupFacts } from "./setup";
@@ -63,12 +63,13 @@ export {
   unsealConnection,
   writeBackLogin,
 } from "./connections";
-export { BASE_BRANCH, loadPrHandoff, type PrHandoff, type PrResult, type PrSettled, type PrState, prStateOf, recordPrHead, recordPrResult, stopRequested, Superseded } from "./pr";
+export { loadPrHandoff, type PrHandoff, type PrResult, type PrSettled, type PrState, prStateOf, recordPrHead, recordPrResult, stopRequested, Superseded } from "./pr";
 export { questionOf } from "./question";
 export { needsReseal, type SealingKeys, sealingKeysFrom, seal, unseal } from "./sealed";
 export { type AttemptSandbox, lensSlotOf } from "./attempts";
 export { type RecordedScreenshot, recordedScreenshot } from "./screenshots";
-export { beginTaskAttempt, pruneTaskAttempts } from "./task-attempts";
+export { exclusively, sandboxTurns } from "./exclusive";
+export * from "./task-queue";
 export { sandboxOwners } from "./sweep";
 export { type ChecksEvidence, type ChecksFact, checksFinishedKey, type ChecksRef, type ChecksTarget, loadChecksTarget, recordChecksFact } from "./checks";
 export { appendCommandOutput, type CommandChunk, type CommandLifecycle, type CommandRef, type CommandRun, loadCommandRun, recordCommandFact } from "./commands";

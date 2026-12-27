@@ -31,7 +31,7 @@ test("create sends the allow-list as rules and the source snapshot, and parses t
   expect(api.sandboxes.get(source.id)?.snapshotId).toBeNull();
 });
 
-test("create leaves out an empty env, which Render has not been shown to accept", async () => {
+test("create leaves out an empty env", async () => {
   const { api, client } = setup();
   const sent: object[] = [];
   const create = api.create.bind(api);
@@ -52,13 +52,13 @@ test("a sandbox lands in the group create names, and a snapshot restores only in
   await expect(client.create({ groupId, name: "x", source: { kind: "snapshot", snapshotId: snapshot.id }, networkPolicy: { type: "deny-all" } })).rejects.toMatchObject({ statusCode: 404 });
 });
 
-test("defaultGroupId is the workspace's default group, and none being default is an error", async () => {
+test("defaultGroupId is the default group, and none being default is an error", async () => {
   const { api, client } = setup();
   api.addGroup();
   expect(await client.defaultGroupId()).toBe(groupId);
 
   for (const group of api.groups) group.isDefault = false;
-  await expect(client.defaultGroupId()).rejects.toThrow("none of the workspace's 2 sandbox groups is the default");
+  await expect(client.defaultGroupId()).rejects.toThrow("none of the 2 sandbox groups is the default");
 });
 
 test("a missing concurrencyLimit reads as none, a malformed one as unreadable, and the default group still resolves", async () => {
@@ -121,7 +121,7 @@ test("exec buffers both streams with the exit code, and execOrThrow throws ExecF
   expect((secret as Error).message, "the command text stays out of the error").not.toContain("ghs_secret");
 });
 
-test("a Render call that never answers fails as a timeout instead of hanging its caller", async () => {
+test("a call that never answers fails as a timeout instead of hanging its caller", async () => {
   const api = new FakeSandboxApi();
   const client = new SandboxClient(api, { pollMs: 0, callTimeoutMs: 50, transferTimeoutMs: 50 });
   const { id } = await client.create({ groupId, name: "x", source: { kind: "base-image" }, networkPolicy: { type: "allow-all" } });

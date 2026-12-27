@@ -64,8 +64,7 @@ try {
   fake.scripted.set("Viewer", Array.from({ length: 60 }, () => down));
   await save({ apiKey: API_KEY, defaultRepo: REPO });
   for (let i = 0; i < 30 && !fake.calls.some((c) => c.operation === "Viewer"); i++) await page.waitForTimeout(500);
-  // Locally a run carries no task run id, so its first attempt counts as its last; on Render the run is retried twice first,
-  // which connect-linear.test.ts covers.
+  // The queue retries an outage twice, after 5 s and 10 s, before the row reads failed.
   // The refused key above already left the state failed, so wait for this save's own reason.
   const failureLine = page.locator("[data-linear-failure]");
   let unreached = "";

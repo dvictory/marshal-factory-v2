@@ -14,6 +14,8 @@ import { EFFECTS } from "./effects";
 import { observePr } from "./observe";
 import { sourceLinks } from "../sources/links";
 
+const BASE_MOVED = "Base branch was modified. Review and try the merge again.";
+
 const OWNER = { actor: actorOf("owner"), role: "owner" } as const;
 
 const HEAD = "d".repeat(40);
@@ -36,8 +38,8 @@ describeDb("the merge, revert and comment effects", () => {
     await database?.drop();
   });
 
-  const attached: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-effects", recipeHash: null },
+  const attachedOn = (baseBranch: string): TurnFact[] => [
+    { kind: "sandbox_reserved", name: "fx-effects", recipeHash: null, baseBranch },
     { kind: "sandbox_attached", name: "fx-effects", sandboxId, snapshotId: SnapshotId.parse("snp-effects1"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/effects", baseSha: "e".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
@@ -46,10 +48,10 @@ describeDb("the merge, revert and comment effects", () => {
   ];
 
   /** With `assessment`, the turn asks for the PR with it, as the agent's pr.requested does. */
-  async function withGreenPr({ assessment }: { assessment?: MergeAssessment } = {}) {
+  async function withGreenPr({ assessment, base = "main" }: { assessment?: MergeAssessment; base?: string } = {}) {
     const c: Started<Claimed> = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo, claimedBy: "owner" }, NO_LIMIT).then(started);
     const requestSeq = assessment ? 1 : null;
-    for (const fact of attached) {
+    for (const fact of attachedOn(base)) {
       if (fact.kind === "turn_ended" && assessment) {
         await pg.db.transaction((tx) => appendTurnLines(tx, { job: c.job, turn: c.turn }, [{ kind: "event", seq: 1, event: { type: "pr.requested", payload: { title: "Create hello.txt", body: "", assessment } } }]));
       }
@@ -59,8 +61,9 @@ describeDb("the merge, revert and comment effects", () => {
     await recordPrResult(pg.db, await loadPrHandoff(pg.db, { job: c.job, attempt: c.attempt, turn: c.turn, requestSeq }), { kind: "opened", number: 1, url: "https://github.com/acme/web/pull/1", headSha: HEAD }, "trn-pr-1");
     const github = new FakeGitHub();
     github.seedRepo(repo, { "README.md": "hi\n" });
+    if (base !== "main") github.pushAsHuman(repo, base, { "README.md": `hi from ${base}\n` });
     github.refs.set(`${repo}#factory/pr-1`, HEAD);
-    github.pulls.push({ repo, number: 1, head: "factory/pr-1", base: "main", title: "Create hello.txt", body: "", state: "open", merged: null, draft: false, mergeable: true, author: github.bot.name });
+    github.pulls.push({ repo, number: 1, head: "factory/pr-1", base, title: "Create hello.txt", body: "", state: "open", merged: null, draft: false, mergeable: true, author: github.bot.name });
     github.checkRuns.set(HEAD, [{ id: 3, name: "test", status: "completed", conclusion: "success", app: "github-actions" }]);
     // main requires test, so its pass is green at once instead of settling for the no-CI grace.
     github.rules = { required: ["test"] };
@@ -106,7 +109,7 @@ describeDb("the merge, revert and comment effects", () => {
 
     const gets: number[] = [];
     const counted = { ...deps, log: (msg: string, fields?: Record<string, unknown>) => void (msg === "github.reads" && gets.push(fields?.gets as number)) };
-    expect(await advanceJob(counted, { job: c.job }), "Render's retry of the same run performs the same attempt again, then watches main").toMatchObject({ waiting: "watch" });
+    expect(await advanceJob(counted, { job: c.job }), "the queue's retry of the same run performs the same attempt again, then watches main").toMatchObject({ waiting: "watch" });
     expect(Math.max(...gets), "the replay run stays within 8 GETs").toBeLessThanOrEqual(8);
     expect(puts(github), "the replay finds our merge and sends no second PUT").toHaveLength(1);
     expect((await jobFacts(c, "merge.recorded")).map((e) => e.payload)).toEqual([
@@ -366,6 +369,42 @@ describeDb("the merge, revert and comment effects", () => {
     expect(github.merges[0]?.message).toBe(`Merged by Marshal Factory at ${HEAD.slice(0, 7)} on the owner's approval; no CI ran on this repo.`);
   });
 
+  test("a merge GitHub refuses because another merge just moved main is tried again, and merges", async () => {
+    const { c, github, deps } = await withGreenPr();
+    let ahead = 0;
+    const at = { ...deps, clock: () => new Date(Date.now() + ahead) };
+    await advanceJob(at, { job: c.job });
+    expect(await recordIntent(pg.db, OWNER, c.job, { kind: "approve_merge", headSha: HEAD, requestId: randomUUID() })).toMatchObject({ ok: true });
+    github.mergeRefusal = BASE_MOVED;
+    expect(await advanceJob(at, { job: c.job })).toMatchObject({ waiting: "effect" });
+    expect(github.merges).toHaveLength(0);
+    expect((await jobFacts(c, "effect.failed")).map((e) => e.payload)).toMatchObject([{ attempt: 1, error: BASE_MOVED, next_at: expect.any(String) }]);
+    expect((await jobFacts(c, "merge.decided")).flatMap((e) => (e.payload as { reasons: string[] }).reasons).filter((r) => r.includes("refused"))).toEqual([]);
+
+    github.mergeRefusal = null;
+    ahead = 60_000;
+    await advanceJob(at, { job: c.job });
+    await advanceJob(at, { job: c.job });
+    expect((await jobFacts(c, "merge.recorded")).map((e) => e.payload)).toMatchObject([{ via: "factory", sha: github.merges[0]?.sha }]);
+    expect(puts(github)).toHaveLength(2);
+  });
+
+  test("a revert whose merge loses the same race is tried again, and merges", async () => {
+    const { c, github, deps, mergeSha } = await mergedByOwner();
+    let ahead = 0;
+    const at = { ...deps, clock: () => new Date(Date.now() + ahead) };
+    redMain(github, mergeSha);
+    github.mergeRefusal = BASE_MOVED;
+    for (let run = 0; run < 3 && (await jobFacts(c, "effect.failed")).length === 0; run++) await advanceJob(at, { job: c.job });
+    expect((await jobFacts(c, "effect.failed")).map((e) => e.payload)).toMatchObject([{ error: BASE_MOVED }]);
+    expect(await watchEnds(c)).toEqual([]);
+    github.mergeRefusal = null;
+    ahead = 60_000;
+    for (let run = 0; run < 3 && (await watchEnds(c)).length === 0; run++) await advanceJob(at, { job: c.job });
+    expect(await watchEnds(c)).toMatchObject([{ state: "reverted" }]);
+    expect(github.merges).toHaveLength(2);
+  });
+
   test("a 405 hands GitHub's message over verbatim, and a moved head is head_moved", async () => {
     const { c, github, deps, reader } = await withGreenPr();
     const p = await loadJobProgress(pg.db, c.job, NO_LIMIT);
@@ -401,11 +440,11 @@ describeDb("the merge, revert and comment effects", () => {
     expect(github.comments).toHaveLength(2);
   });
 
-  async function mergedByOwner() {
-    const setup = await withGreenPr();
+  async function mergedByOwner(base = "main") {
+    const setup = await withGreenPr({ base });
     const { c, github, deps } = setup;
     github.files.set(1, [{ filename: "hello.txt", additions: 1, deletions: 0 }]);
-    const mainBefore = github.refs.get(`${repo}#main`) ?? "";
+    const mainBefore = github.refs.get(`${repo}#${base}`) ?? "";
     await advanceJob(deps, { job: c.job });
     expect(await recordIntent(pg.db, OWNER, c.job, { kind: "approve_merge", headSha: HEAD, requestId: randomUUID() })).toMatchObject({ ok: true });
     expect(await advanceJob(deps, { job: c.job }), "the merge run cannot afford main's read too, so it waits for the next").toMatchObject({ waiting: "watch" });
@@ -444,6 +483,17 @@ describeDb("the merge, revert and comment effects", () => {
     expect(row?.stage, "the job stays merged").toBe("merged");
     expect(await pg.db.select({ state: schema.merges.watchState, revert: schema.merges.revertNumber }).from(schema.merges).where(eq(schema.merges.job, c.job))).toEqual([{ state: "reverted", revert: 2 }]);
     expect(github.comments.filter((cm) => cm.body.includes(jobCommentMarker(c.job))), "the status comment names the revert").toMatchObject([{ body: expect.stringContaining("Reverted in #2") }]);
+  });
+
+  test("a job that works from another branch merges there, watches it, and reverts there when it goes red, leaving main alone", async () => {
+    const { c, github, deps, mergeSha, mergeId, mainBefore: developBefore } = await mergedByOwner("develop");
+    const main = github.refs.get(`${repo}#main`);
+    expect(github.refs.get(`${repo}#develop`)).toBe(mergeSha);
+    redMain(github, mergeSha);
+    for (let run = 0; run < 4 && (await watchEnds(c)).length === 0; run++) await advanceJob(deps, { job: c.job });
+    expect(await watchEnds(c)).toMatchObject([{ merge_id: mergeId, state: "reverted", compared_sha: developBefore, detail: `Reverted in #2: develop went red at ${mergeSha.slice(0, 7)} (main-only).` }]);
+    expect(reverts(github, mergeId)).toMatchObject([{ base: "develop" }]);
+    expect(github.refs.get(`${repo}#main`)).toBe(main);
   });
 
   test("a revert PR whose files are not a subset is refused, and the owner's one Retry revert runs again", async () => {
@@ -583,7 +633,7 @@ describeDb("the merge, revert and comment effects", () => {
 
     test("a take over while a turn is live lets it continue, and once it ends done its PR is dispatched while held", async () => {
       const claimed: Started<Claimed> = await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Create hello.txt", repo, claimedBy: "owner" }, NO_LIMIT).then(started);
-      for (const fact of attached.slice(0, 4)) expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, claimed.turn), fact)).toBe("recorded");
+      for (const fact of attachedOn("main").slice(0, 4)) expect(await recordTurnFact(pg.db, await loadTurnProgress(pg.db, claimed.turn), fact)).toBe("recorded");
       expect(await takeOver(claimed.job)).toMatchObject({ ok: true });
       expect((await loadTurnProgress(pg.db, claimed.turn)).turn.life.phase, "the turn continues").toBe("running");
       await recordTurnFact(pg.db, await loadTurnProgress(pg.db, claimed.turn), { kind: "turn_ended", outcome: "done", lastSeq: 0, costUsd: null });

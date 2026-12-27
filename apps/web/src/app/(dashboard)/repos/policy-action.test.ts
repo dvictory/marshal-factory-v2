@@ -1,7 +1,8 @@
 import { type Action, actorOf, can, DEFAULT_REPO_POLICY, RepoFullName, type Role } from "@factory/core";
-import { claimJob, createDatabase, type Database, listRepoPolicies, listRepos, repoStream, saveConnection, schema, sealingKeysFrom, seedRepo } from "@factory/db";
+import { claimJob, createDatabase, type Database, listRepoPolicies, listRepos, recordRecipeRead, repoStream, saveConnection, schema, sealingKeysFrom, seedRepo } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
-import { describeDb, freshDatabase, type TestDatabase } from "@factory/testing";
+import { type PrReader, prReader } from "@factory/github";
+import { describeDb, FakeGitHub, freshDatabase, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
@@ -12,6 +13,8 @@ let role: Role = "owner";
 const asked: Action[] = [];
 const kicked: string[] = [];
 let database: Database | undefined;
+let github: FakeGitHub;
+let reader: PrReader | null = null;
 
 mock.module("../../../principal", () => ({
   requireCan: async (action: Action) => {
@@ -20,6 +23,7 @@ mock.module("../../../principal", () => ({
     return { id: "owner1", actor: actorOf("owner1"), login: "octocat", role, sessionId: "s1" };
   },
 }));
+mock.module("../../../github/app", () => ({ storedReader: async () => reader }));
 mock.module("next/cache", () => ({ revalidatePath: () => {} }));
 mock.module("../../../services", () => ({
   ...services,
@@ -44,7 +48,7 @@ const loaded = async () => String((await listRepoPolicies(database!.db)).find((r
 
 const formOf = async (fields: Record<string, string>) => {
   const form = new FormData();
-  for (const [name, value] of Object.entries({ repo: REPO, requestId: randomUUID(), revision: await loaded(), autonomy: "auto", maxRunning: "", defaultHarness: "", defaultModel: "", ...fields })) form.set(name, value);
+  for (const [name, value] of Object.entries({ repo: REPO, requestId: randomUUID(), revision: await loaded(), autonomy: "auto", maxRunning: "", defaultHarness: "", defaultModel: "", defaultBranch: "main", ...fields })) form.set(name, value);
   return form;
 };
 
@@ -61,6 +65,10 @@ describeDb("the Repositories page's policy action", () => {
     role = "owner";
     asked.length = 0;
     kicked.length = 0;
+    github = new FakeGitHub();
+    github.seedRepo(REPO, { "README.md": "hi\n" });
+    reader = prReader({ appId: github.appId, privateKey: github.privateKey }, github.fetch);
+    await database!.db.delete(schema.repoRecipes);
     await seedRepo(database!.db, REPO);
     await database!.db.update(schema.repos).set(DEFAULT_REPO_POLICY).where(eq(schema.repos.fullName, REPO));
     await database!.db.delete(schema.events).where(eq(schema.events.stream, repoStream(REPO)));
@@ -81,7 +89,7 @@ describeDb("the Repositories page's policy action", () => {
     const next = { autonomy: "trial", maxRunning: "2", defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: "on" };
     expect(await saveRepoPolicy({ kind: "idle" }, await formOf(next))).toMatchObject({ kind: "saved" });
     expect(asked).toEqual(["change_settings", "change_settings"]);
-    expect(await policy()).toEqual({ autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: true });
+    expect(await policy()).toEqual({ autonomy: "trial", maxRunning: 2, defaultHarness: "codex", defaultModel: "gpt-6.2-sol", requireBugbot: true, defaultBranch: "main" });
     expect(await facts()).toHaveLength(2);
     expect(kicked.filter((key) => key.startsWith(`advanceJob:${held.job}:intent:`)), "the waiting job is kicked once the cap rises").toHaveLength(1);
   });
@@ -137,6 +145,41 @@ describeDb("the Repositories page's policy action", () => {
     const form = await formOf({ autonomy: "off" });
     form.delete("revision");
     expect(await saveRepoPolicy({ kind: "idle" }, form)).toEqual({ kind: "error", message: "The policy form is incomplete. Reload the page." });
+    expect(await facts()).toEqual([]);
+  });
+
+  const recipeReads = () => kicked.filter((key) => key.startsWith("syncRepo:"));
+
+  test("a new default branch that GitHub has is saved, and the recipe is read again on it", async () => {
+    github.pushAsHuman(REPO, "develop", { "README.md": "develop\n" });
+    await recordRecipeRead(database!.db, REPO, { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe: { setup: ["true"], checks: {} } }, new Date(), "a".repeat(64));
+    const form = await formOf({ defaultBranch: " develop " });
+    expect(await saveRepoPolicy({ kind: "idle" }, form)).toMatchObject({ kind: "saved", policy: { defaultBranch: "develop" } });
+    expect((await facts()).map((row) => (row.payload as { changes: unknown }).changes)).toEqual([{ default_branch: { from: "main", to: "develop" } }]);
+    expect(recipeReads()).toEqual([`syncRepo:${REPO}:request:${String(form.get("requestId"))}`]);
+
+    kicked.length = 0;
+    const reads = github.calls.length;
+    expect(await saveRepoPolicy({ kind: "idle" }, await formOf({ autonomy: "off", defaultBranch: "main" }))).toMatchObject({ kind: "saved" });
+    expect(recipeReads(), "the recipe on file is main's already").toEqual([]);
+    expect(github.calls.length).toBeGreaterThan(reads);
+  });
+
+  test("a save that keeps the branch asks GitHub nothing", async () => {
+    reader = null;
+    expect(await saveRepoPolicy({ kind: "idle" }, await formOf({ autonomy: "off" }))).toMatchObject({ kind: "saved" });
+  });
+
+  test("a branch GitHub does not have, or could not be asked about, is refused beside its field and writes nothing", async () => {
+    const save = async (defaultBranch: string) => saveRepoPolicy({ kind: "idle" }, await formOf({ defaultBranch }));
+    expect(await save("develop")).toEqual({ kind: "error", field: "defaultBranch", message: "acme/policy has no branch develop that the GitHub App can read. Create it on GitHub first." });
+    expect(await save("factory/x")).toEqual({ kind: "error", field: "defaultBranch", message: "The factory pushes its own work to factory/ branches. Pick another branch." });
+    expect(await save("")).toEqual({ kind: "error", field: "defaultBranch", message: "Name a branch, such as main." });
+    reader = null;
+    expect(await save("develop")).toMatchObject({ kind: "error", field: "defaultBranch", message: expect.stringContaining("No GitHub App is stored") });
+    reader = { ...prReader({ appId: github.appId, privateKey: github.privateKey }, github.fetch), branchHead: async () => Promise.reject(new Error("socket hang up")) };
+    expect(await save("develop")).toMatchObject({ kind: "error", field: "defaultBranch", message: expect.stringContaining("GitHub did not answer") });
+    expect(await policy()).toEqual(DEFAULT_REPO_POLICY);
     expect(await facts()).toEqual([]);
   });
 

@@ -32,7 +32,7 @@ describeDb("Retry job through the reactor", () => {
   });
 
   const attached: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-retry", recipeHash: null },
+    { kind: "sandbox_reserved", name: "fx-retry", recipeHash: null, baseBranch: "main" },
     { kind: "sandbox_attached", name: "fx-retry", sandboxId, snapshotId: SnapshotId.parse("snp-retry1"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/retry", baseSha: "e".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

@@ -50,7 +50,7 @@ export type ReactorFailureNext = { kind: "record"; failure: ReactorFailure } | {
 export const reactorBackoffMs = (n: number) => Math.min(REACTOR_BACKOFF.maxMs, REACTOR_BACKOFF.firstMs * REACTOR_BACKOFF.factor ** (n - 1));
 
 /**
- * A failure counts once per backoff window: a run kicked again before `retryAt` (a hint, a Render retry) only puts the wake
+ * A failure counts once per backoff window: a run kicked again before `retryAt` (a hint, a queue retry) only puts the wake
  * back, so a hint storm on a broken job writes no fact per run.
  */
 export function nextReactorFailure(running: ReactorFailure | null, failed: { step: string; error: string }, now: Date): ReactorFailureNext {

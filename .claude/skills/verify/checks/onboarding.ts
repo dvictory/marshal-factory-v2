@@ -45,7 +45,7 @@ try {
   const readAt = () => rows(`select read_at from repo_recipes where repo = '${repo}'`);
   const firstRead = await readAt();
   await page.getByRole("button", { name: `Refresh recipe of ${repo}` }).click();
-  await page.locator(`[data-repo-card="${repo}"] [data-card-notice]`).getByRole("status").getByText(/Reading the recipe on main|Recipe read from main/).waitFor();
+  await page.locator(`[data-repo-card="${repo}"] [data-card-notice]`).getByRole("status").getByText(/Reading the recipe on the default branch|Recipe read\./).waitFor();
   const deadline = Date.now() + 60_000;
   while ((await readAt()) === firstRead) {
     check(Date.now() < deadline, "Refresh recipe never recorded a second read");

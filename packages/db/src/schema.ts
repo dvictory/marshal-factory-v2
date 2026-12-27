@@ -1,6 +1,6 @@
 // Adapted from render-examples/software-factory (MIT, © 2026 Render Services, Inc.), app/db/migrations/001_event_log.sql@21ce196
 import type { ActorId, Autonomy, ControlReason, SlackKind, SlackMessageState, BaseSnapshotBuildId, ConnectedSource, ConnectionMethod, CredentialSource, HarnessFrom, HarnessId, JobId, LoginProviderId, LoginState, ProviderId, ChecksAtHead, DecisionRow, EvidenceSummary, ItemKey, LoopRounds, MergeMethod, MergeTrigger, ProvisionHash, Readable, Recipe, RecipeHash, RepoFullName, RetryRow, SandboxGroupId, SeatState, SandboxId, SnapshotId, Source, Stage, TurnId, TurnKind, TurnOutcome, TurnState, WarmKey, WarmSnapshotBuildId, WatchEnd } from "@factory/core";
-import { CONNECTED_SOURCES, HARNESS_FROM, HARNESS_IDS, SANDBOX_USD_PER_HOUR, SEAT_STATES } from "@factory/core";
+import { CONNECTED_SOURCES, DEFAULT_BRANCH, HARNESS_FROM, HARNESS_IDS, SANDBOX_USD_PER_HOUR, SEAT_STATES } from "@factory/core";
 import { CLOCK_TYPES, HUMAN_TYPES } from "@factory/events";
 import { sql } from "drizzle-orm";
 import type { PrFold } from "./pr-fold";
@@ -54,6 +54,8 @@ export const repos = pgTable(
     defaultHarness: text("default_harness").$type<HarnessId>(),
     defaultModel: text("default_model"),
     requireBugbot: boolean("require_bugbot").notNull().default(false),
+    /** The branch the repo's jobs start from and merge into, whatever branch GitHub calls the default. */
+    defaultBranch: text("default_branch").notNull().default(DEFAULT_BRANCH),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -87,7 +89,7 @@ export const settings = pgTable(
   ],
 );
 
-/** Primary data: each recipe a repo's main has held, named by the sha256 of its canonical text. A row never changes. */
+/** Primary data: each recipe a repo's default branch has held, named by the sha256 of its canonical text. A row never changes. */
 export const recipes = pgTable("recipes", {
   hash: text("hash").$type<RecipeHash>().primaryKey(),
   recipe: jsonb("recipe").$type<Recipe>().notNull(),
@@ -95,7 +97,7 @@ export const recipes = pgTable("recipes", {
 });
 
 /**
- * Primary data: the latest read of each repo's RECIPE_PATH on main. An invalid file sets `error` and keeps the last good
+ * Primary data: the latest read of each repo's RECIPE_PATH on `branch`, its default branch then. An invalid file sets `error` and keeps the last good
  * `recipe_hash`; no file at all clears both.
  */
 export const repoRecipes = pgTable("repo_recipes", {
@@ -106,10 +108,11 @@ export const repoRecipes = pgTable("repo_recipes", {
   recipeHash: text("recipe_hash")
     .$type<RecipeHash>()
     .references(() => recipes.hash),
+  branch: text("branch").notNull().default(DEFAULT_BRANCH),
   mainSha: text("main_sha").notNull(),
   error: text("error"),
   readAt: timestamp("read_at", { withTimezone: true }).notNull(),
-  /** sha256 of the `path:sha` lines of main's files the recipe's warm key names (`warmFileLines`), or `truncated:<main sha>`; null without a recipe. */
+  /** sha256 of the `path:sha` lines of the files at `main_sha` the recipe's warm key names (`warmFileLines`), or `truncated:<main_sha>`; null without a recipe. */
   warmFiles: text("warm_files"),
 });
 
@@ -221,6 +224,8 @@ export const attempts = pgTable(
     sandboxId: text("sandbox_id").$type<SandboxId>(),
     snapshotId: text("snapshot_id").$type<SnapshotId>(),
     workspacePath: text("workspace_path"),
+    /** The branch the attempt works from, pinned when it reserved its sandbox. */
+    baseBranch: text("base_branch").notNull().default(DEFAULT_BRANCH),
     baseSha: text("base_sha"),
     sessionId: text("session_id"),
     keepUntil: timestamp("keep_until", { withTimezone: true }),
@@ -586,7 +591,7 @@ export const warmSnapshots = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     retiredAt: timestamp("retired_at", { withTimezone: true }),
-    /** When Render confirmed the retired snapshot deleted; null on a `gone` row means reconcile still owes the delete. */
+    /** When the sandbox host confirmed the retired snapshot deleted; null on a `gone` row means reconcile still owes the delete. */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     leaseOwner: text("lease_owner"),
     heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
@@ -637,7 +642,7 @@ export const llmClosedTurns = pgTable("llm_closed_turns", {
 
 export const authTables = { user: users, session: sessions, account: accounts, verification: verifications, passkey: passkeys };
 
-/** One row per Workflow task run: how many attempts of it have started, since a plain Render task is not told its attempt number. */
+/** Read and written by no code since `task_runs` counts attempts. It stays because migrations are additive. */
 export const taskAttempts = pgTable(
   "task_attempts",
   {
@@ -647,6 +652,39 @@ export const taskAttempts = pgTable(
     lastAt: timestamp("last_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("task_attempts_last_at").on(t.lastAt)],
+);
+
+export const taskRunState = pgEnum("task_run_state", ["pending", "running", "succeeded", "failed", "canceled"]);
+
+/**
+ * The task queue. A run waits here until a worker claims it, so work past the worker cap is only a longer list of pending
+ * rows. A running row is leased: a worker that stops renewing loses the run to the next claim.
+ */
+export const taskRuns = pgTable(
+  "task_runs",
+  {
+    id: text("id").primaryKey(),
+    task: text("task").notNull(),
+    args: jsonb("args").$type<unknown[]>().notNull(),
+    /** Cleared when a new run takes the key over after `TASK_KEY_MS`. */
+    idempotencyKey: text("idempotency_key").unique("task_runs_idempotency_key"),
+    state: taskRunState("state").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    runAfter: timestamp("run_after", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    leaseOwner: text("lease_owner"),
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    result: jsonb("result"),
+    error: text("error"),
+  },
+  (t) => [
+    index("task_runs_pending").on(t.runAfter, t.createdAt).where(sql`state = 'pending'`),
+    index("task_runs_running").on(t.leaseUntil).where(sql`state = 'running'`),
+    index("task_runs_finished").on(t.finishedAt).where(sql`finished_at is not null`),
+    check("task_runs_lease", sql`(state = 'running') = (lease_owner is not null and lease_until is not null)`),
+  ],
 );
 
 export const heartbeats = pgTable("heartbeats", {

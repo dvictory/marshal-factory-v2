@@ -1,9 +1,9 @@
-import { baseSnapshotPhase, type HealthReadings, type HookReading, isLoginProviderId, loginStateAt, type Source, type SourceReading } from "@factory/core";
+import { baseSnapshotPhase, type HealthReadings, type HookReading, ingressOf, isLoginProviderId, loginStateAt, type Source, type SourceReading } from "@factory/core";
 import { connectedSources, deliveriesBySource, latestLogins, listConnections, listRepos, newestBaseSnapshotOverview, type Queryable, readHeartbeats, warmSnapshotOverviews } from "@factory/db";
-import { authConfig } from "./auth";
 import { storedApp } from "./github/app";
 import { readHookState } from "./github/hook-state";
-import { db } from "./services";
+import { db, serverKey } from "./services";
+import { webhookOrigin } from "./webhook-origin";
 
 async function sourcesWithReceiver(q: Queryable): Promise<Source[]> {
   return ["github", ...(await connectedSources(q))];
@@ -14,7 +14,8 @@ async function askHook(signal: AbortSignal): Promise<HookReading> {
   try {
     const app = await storedApp();
     if (!app) return "no_app";
-    return (await readHookState(app, new URL(authConfig(process.env).baseURL).origin, signal)).kind;
+    if (ingressOf(process.env) === "poll") return "not_asked";
+    return (await readHookState(app, webhookOrigin(), signal)).kind;
   } catch {
     return "unknown";
   }
@@ -54,10 +55,11 @@ export async function healthReadings(now: Date, { askGitHub }: { askGitHub: bool
   const quiet: SourceReading[] = receivers.filter((source) => !delivered.some((d) => d.source === source)).map((source) => ({ source, last: null, lastDay: 0 }));
   const loginOf = new Map(logins.map((login) => [login.provider, loginStateAt(login, now)]));
   return {
+    ingress: ingressOf(process.env),
     sources: [...delivered, ...quiet],
     hook,
     connections: connections.map((c) => ({ provider: c.provider, method: c.method, updatedAt: c.updatedAt, login: isLoginProviderId(c.provider) ? (loginOf.get(c.provider) ?? null) : null })),
-    serverKey: Boolean(process.env.ANTHROPIC_API_KEY),
+    serverKey: serverKey() !== null,
     tick: beats.tick,
     cron: beats.cron,
     sweep: beats.sweep,

@@ -33,7 +33,7 @@ describe("plan", () => {
 test("a fault cell's plan names the trigger, the fault and its count", () => {
   const lines = plan("crash-web-mid-turn", SCENARIOS["crash-web-mid-turn"] as Scenario);
   expect(lines).toContain("  2. expect job: the latest turn is running within 30m");
-  expect(lines).toContain("  3. fault job: restart factory-web through the Render API");
+  expect(lines).toContain("  3. fault job: restart factory-web.service on the host");
   expect(lines.at(-1)).toBe("  1 smokeTurn run, each a job with model and sandbox spend, and 1 fault against the deployed factory");
 });
 
@@ -50,7 +50,7 @@ describe("dry run", () => {
   test("a refused gate exits 2 before connecting", async () => {
     const printed: string[] = [];
     let connected = false;
-    const code = await main(["run", "harnesses"], { RENDER_API_KEY: "rnd_x" }, { print: (l) => printed.push(l), connect: async () => ((connected = true), Promise.reject(new Error("no"))), ...noFiles });
+    const code = await main(["run", "harnesses"], { DATABASE_URL: "postgres://unused" }, { print: (l) => printed.push(l), connect: async () => ((connected = true), Promise.reject(new Error("no"))), ...noFiles });
     expect(code).toBe(2);
     expect(connected).toBe(false);
     expect(printed[0]).toContain("--i-understand-this-costs-money");

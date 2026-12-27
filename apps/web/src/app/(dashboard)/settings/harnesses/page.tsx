@@ -5,7 +5,7 @@ import { LoginPoller } from "@/components/connect/login-panel";
 import { SettingsHeader } from "@/components/kit/settings";
 import { settingsSection } from "@/components/settings/sections";
 import { requireCan } from "../../../../principal";
-import { db } from "../../../../services";
+import { db, serverKey } from "../../../../services";
 import { noticeOf } from "./result";
 import { pageTitle } from "@/lib/page-title";
 
@@ -33,7 +33,7 @@ export default async function HarnessesPage({ searchParams }: { searchParams: Pr
           </p>
         ) : null}
         {PROVIDER_IDS.map((id) => (
-          <ProviderCard key={id} spec={HARNESSES[id]} provider={id} connection={connections.get(id) ?? null} login={isLoginProviderId(id) ? (logins.get(id) ?? null) : null} now={now} />
+          <ProviderCard key={id} spec={HARNESSES[id]} serverKey={HARNESSES[id].serverKey && serverKey() !== null} provider={id} connection={connections.get(id) ?? null} login={isLoginProviderId(id) ? (logins.get(id) ?? null) : null} now={now} />
         ))}
       </div>
     </>

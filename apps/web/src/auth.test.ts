@@ -25,18 +25,18 @@ async function insertStray(pg: Database): Promise<void> {
 }
 
 const CUSTOM_URL = "https://factory.example";
-const RENDER_URL = "https://factory-web.onrender.com";
+const PUBLIC_URL = "https://public.factory.example";
 const ENV = { BETTER_AUTH_SECRET: "test-secret-at-least-thirty-two-characters", GITHUB_CLIENT_ID: "dummy-client-id", GITHUB_CLIENT_SECRET: "secret" };
 
 describe("authConfig", () => {
   test("names every missing variable, the base URL as either of its sources", () => {
-    expect(() => authConfig({ GITHUB_CLIENT_ID: "id" })).toThrow("set BETTER_AUTH_SECRET, GITHUB_CLIENT_SECRET, BETTER_AUTH_URL or RENDER_EXTERNAL_URL.");
+    expect(() => authConfig({ GITHUB_CLIENT_ID: "id" })).toThrow("set BETTER_AUTH_SECRET, GITHUB_CLIENT_SECRET, BETTER_AUTH_URL or FACTORY_PUBLIC_URL.");
   });
 
   test.each([
     ["BETTER_AUTH_URL alone", { BETTER_AUTH_URL: CUSTOM_URL }, CUSTOM_URL],
-    ["RENDER_EXTERNAL_URL as the fallback", { RENDER_EXTERNAL_URL: RENDER_URL }, RENDER_URL],
-    ["BETTER_AUTH_URL over RENDER_EXTERNAL_URL", { BETTER_AUTH_URL: CUSTOM_URL, RENDER_EXTERNAL_URL: RENDER_URL }, CUSTOM_URL],
+    ["FACTORY_PUBLIC_URL as the fallback", { FACTORY_PUBLIC_URL: PUBLIC_URL }, PUBLIC_URL],
+    ["BETTER_AUTH_URL over FACTORY_PUBLIC_URL", { BETTER_AUTH_URL: CUSTOM_URL, FACTORY_PUBLIC_URL: PUBLIC_URL }, CUSTOM_URL],
   ])("takes the base URL from %s", (_, urls, baseURL) => {
     expect(authConfig({ ...ENV, ...urls }).baseURL).toBe(baseURL);
   });
@@ -86,8 +86,8 @@ describeDb("GitHub sign-in through Better Auth's callback", () => {
   });
 
   test.each([
-    ["BETTER_AUTH_URL when both are set", { BETTER_AUTH_URL: CUSTOM_URL, RENDER_EXTERNAL_URL: RENDER_URL }, CUSTOM_URL],
-    ["RENDER_EXTERNAL_URL when BETTER_AUTH_URL is unset", { RENDER_EXTERNAL_URL: RENDER_URL }, RENDER_URL],
+    ["BETTER_AUTH_URL when both are set", { BETTER_AUTH_URL: CUSTOM_URL, FACTORY_PUBLIC_URL: PUBLIC_URL }, CUSTOM_URL],
+    ["FACTORY_PUBLIC_URL when BETTER_AUTH_URL is unset", { FACTORY_PUBLIC_URL: PUBLIC_URL }, PUBLIC_URL],
   ])("sends GitHub back to %s", async (_, urls, base) => {
     const { authorizeUrl } = await signIn(createAuth(authConfig({ ...ENV, ...urls }), pg.db), OCTOCAT, base);
     expect(authorizeUrl.searchParams.get("redirect_uri")).toBe(`${base}/api/auth/callback/github`);

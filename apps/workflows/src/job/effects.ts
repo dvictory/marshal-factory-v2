@@ -90,7 +90,7 @@ async function revertPr(ctx: EffectContext, e: EffectOf<"revert_pr">): Promise<E
   }
   const target = await reader.revertTarget(repo, e.number);
   if (!target.merged) return { kind: "refused", reasons: [`#${e.number} is not merged, so there is nothing to revert.`] };
-  const body = [`Main went red at ${short(e.redSha)} after #${e.number} merged: ${e.failed.join(", ")}.`, "Marshal Factory reverts it and merges this PR without waiting for its CI, to restore the code main had before.", "", marker].join("\n");
+  const body = [`${p.attempt.baseBranch} went red at ${short(e.redSha)} after #${e.number} merged: ${e.failed.join(", ")}.`, `Marshal Factory reverts it and merges this PR without waiting for its CI, to restore the code ${p.attempt.baseBranch} had before.`, "", marker].join("\n");
   const created = await reader.revert(repo, target, { title: prTitle(`Revert "${target.title}" (#${e.number})`), body });
   await deps.crash("after-revert-created");
   return { kind: "revert_opened", number: created.number, headSha: created.headSha, found: false };
@@ -110,12 +110,12 @@ async function mergeRevert(ctx: EffectContext, e: EffectOf<"merge_revert">): Pro
   if (pull.state !== "open") return { kind: "refused", reasons: [`The revert PR #${e.revertNumber} was closed.`] };
   if (pull.headSha !== e.revertHead) return { kind: "refused", reasons: [`The revert PR #${e.revertNumber}'s head moved from ${short(e.revertHead)}, so the factory does not merge it.`] };
   if (pull.mergeable === "unknown") throw sleepTimeout();
-  if (pull.mergeable === "conflicting") return { kind: "refused", reasons: [`The revert PR #${e.revertNumber} conflicts with main.`] };
+  if (pull.mergeable === "conflicting") return { kind: "refused", reasons: [`The revert PR #${e.revertNumber} conflicts with ${p.attempt.baseBranch}.`] };
   const [original, revert] = await Promise.all([reader.allFiles(repo, e.number, MERGE_REVERT_FILE_PAGES), reader.allFiles(repo, e.revertNumber, MERGE_REVERT_FILE_PAGES)]);
   if (!original.complete || !revert.complete) return { kind: "refused", reasons: [`#${e.number} or its revert #${e.revertNumber} changes more files than the factory can check in one run, so a human merges the revert.`] };
   const extra = revert.paths.filter((path) => !original.paths.includes(path));
   if (extra.length > 0) return { kind: "refused", reasons: [`The revert PR #${e.revertNumber} touches files #${e.number} did not: ${extra.slice(0, 5).join(", ")}${extra.length > 5 ? ` and ${extra.length - 5} more` : ""}.`] };
-  const message = `Reverted by Marshal Factory: main went red at ${short(e.redSha)} (${e.failed.join(", ")}).`;
+  const message = `Reverted by Marshal Factory: ${p.attempt.baseBranch} went red at ${short(e.redSha)} (${e.failed.join(", ")}).`;
   const answer = await reader.merge(repo, e.revertNumber, { sha: e.revertHead, method: e.method, message });
   switch (answer.kind) {
     case "merged":
@@ -136,7 +136,7 @@ export function commentBody(p: JobProgress, e: EffectOf<"pr_comment">): string {
   const ended = p.merge?.ended.at(-1);
   if (e.event === "reverted" && ended) lines.push(ended.detail);
   else if (e.event === "revert_failed" && ended)
-    lines.push(`Main went red after this merge, and the revert failed: ${ended.detail}`, "", ended.retry ? "The owner's Retry revert failed too, so a human must restore main." : "The owner can press Retry revert on the job page.");
+    lines.push(`${p.attempt.baseBranch} went red after this merge, and the revert failed: ${ended.detail}`, "", ended.retry ? `The owner's Retry revert failed too, so a human must restore ${p.attempt.baseBranch}.` : "The owner can press Retry revert on the job page.");
   else if (e.event === "merged") lines.push(`Merged at ${short(e.cause)}.`);
   else if (e.event === "stopped") lines.push("The job was stopped. The factory does not act on this pull request any more.");
   else if (d?.outcome === "would_merge") lines.push(`Would merge ${short(d.headSha)}: nothing blocks it, but autonomy is trial, so the owner presses Merge.`);
@@ -162,7 +162,7 @@ export function supersededBody(p: JobProgress, e: EffectOf<"close_pr">): string 
     supersededMarker(p.job.id),
     "**Marshal Factory**",
     "",
-    `Superseded by attempt ${e.byAttempt}, which starts fresh from main on a new branch. The factory closes this pull request so nobody merges it by mistake. Its branch stays.`,
+    `Superseded by attempt ${e.byAttempt}, which starts fresh from the repo's default branch on a new branch. The factory closes this pull request so nobody merges it by mistake. Its branch stays.`,
   ].join("\n");
 }
 

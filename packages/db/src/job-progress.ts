@@ -11,6 +11,7 @@ import {
   type RecordedDecision,
   attemptBranch,
   clipText,
+  DEFAULT_BRANCH,
   type ControlId,
   type ChecksRun,
   type CommandFact,
@@ -235,6 +236,7 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
       };
       const commandFacts: CommandFact[] = [];
       let pinned: RecipeHash | null = null;
+      let baseBranch: string = DEFAULT_BRANCH;
       const checkRuns = new Map<string, ChecksRun>();
       const checked = new Set<string>();
       const update = (id: TurnId, change: Partial<TurnView>) => {
@@ -249,9 +251,10 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
             opened = attemptStarted.payload.parse(fact.payload).retry ?? null;
             break;
           case sandboxReserved.type: {
-            const { name, recipe_hash } = sandboxReserved.payload.parse(fact.payload);
+            const { name, recipe_hash, base_branch = DEFAULT_BRANCH } = sandboxReserved.payload.parse(fact.payload);
             sandbox = { state: "reserved", name };
             pinned = recipe_hash ?? null;
+            baseBranch = base_branch;
             break;
           }
           case sandboxAttached.type: {
@@ -359,7 +362,7 @@ export function loadJobProgress(db: Db, job: JobId, maxRunning: number, { keptSa
       return {
         job: { id: job, key: row.key, repo: RepoFullName.parse(row.repo), task: row.task ?? row.title, branch: attemptBranch(row.key, attempt), stage: row.stage, stageAt: row.stageAt, stageCause, stageEventId: row.stageEventId, version: jobVersion },
         wake: { version: wake?.version ?? 0, hintedAt: wake?.hintedAt ?? null },
-        attempt: { n: attempt, version: attemptVersion, sandbox, released, releaseRequested, retryRecord: opened, turns: views, ownedHeads },
+        attempt: { n: attempt, version: attemptVersion, baseBranch, sandbox, released, releaseRequested, retryRecord: opened, turns: views, ownedHeads },
         retry,
         live,
         question: row.stage === "waiting" ? questionOf(row.question) : null,

@@ -1,4 +1,4 @@
-import { type CredentialSource, HARNESSES, isLoginProviderId, type LoginProviderId, recipeEgress, type SandboxId, turnCredentialSource, type TurnProgress } from "@factory/core";
+import { type CredentialSource, type HarnessId, HARNESSES, isLoginProviderId, type LoginProviderId, recipeEgress, type SandboxId, turnCredentialSource, type TurnProgress } from "@factory/core";
 import { type ConnectionSecret, loadPinnedRecipe } from "@factory/db";
 import { CREDS_ROOT, driverHost, FACTORY_ROOT, handedLoginSha256, LOGIN_FILE_ABSENT, loginSha256, LoginText, readLoginFileCommand, type TurnAuth, turnPaths } from "@factory/driver/host";
 import type { NetworkPolicy } from "@factory/sandbox";
@@ -10,11 +10,13 @@ const q = (arg: string) => `'${arg.replaceAll("'", `'\\''`)}'`;
 export const authOf = (secret: ConnectionSecret): TurnAuth =>
   secret.method === "api_key" ? { kind: "api_key", value: secret.apiKey } : "oauthToken" in secret ? { kind: "oauth_token", value: secret.oauthToken } : { kind: "file", text: secret.authFile };
 
+const onServerKey = async (deps: TurnDeps, harness: HarnessId) => HARNESSES[harness].serverKey && (await deps.llm.serverKey());
+
 export type JobPolicy = { kind: "ready"; policy: NetworkPolicy; credential: CredentialSource } | { kind: "not_connected" };
 
 export async function jobPolicy(deps: TurnDeps, p: TurnProgress): Promise<JobPolicy> {
   const { harness } = p.job;
-  const credential = turnCredentialSource(harness, await deps.connections.method(harness), null);
+  const credential = turnCredentialSource(harness, await deps.connections.method(harness), null, await onServerKey(deps, harness));
   if (!credential) return { kind: "not_connected" };
   const recipeHosts = p.setup.state === "none" ? [] : recipeEgress(await loadPinnedRecipe(deps.db, p.setup.recipe));
   return { kind: "ready", policy: withHosts(deps.networkPolicy, [...HARNESSES[harness].egress[credential], ...recipeHosts]), credential };
@@ -29,7 +31,7 @@ export async function turnCredential(deps: TurnDeps, p: TurnProgress): Promise<T
   const { harness } = p.job;
   const opened = await deps.connections.open(harness);
   const stored = opened?.secret.method ?? null;
-  const source = turnCredentialSource(harness, stored, p.sandbox.state === "attached" ? p.sandbox.credential : null);
+  const source = turnCredentialSource(harness, stored, p.sandbox.state === "attached" ? p.sandbox.credential : null, await onServerKey(deps, harness));
   switch (source) {
     case null:
       return { kind: "not_connected" };

@@ -1,13 +1,15 @@
 "use server";
 
-import { actorOf, NEW_SECRET_NAME_MAX, RepoFullName, reservedEnvName, SecretName, SecretValue, syncRepoKey, warmRebuildKey } from "@factory/core";
+import { actorOf, BranchName, DEFAULT_BRANCH, NEW_SECRET_NAME_MAX, RepoFullName, reservedEnvName, SecretName, SecretValue, warmRebuildKey } from "@factory/core";
 import { addRepo, deleteRepoSecret, isRegisteredRepo, listRepoSecrets, loadRepoRecipe, loadWarmTarget, saveRepoSecret, setRepoEnabled, setRepoSecretChecks } from "@factory/db";
+import type { ReachableRepo } from "@factory/github";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireCan } from "../../../principal";
 import { db, sealingKey, tasks } from "../../../services";
 import { reachableRepos, sameRepo } from "./reach";
+import { startRecipeRead } from "./recipe-read";
 import { REPOS_PATH, resultPath, SECRET_REFUSALS, SECRET_RESULTS } from "./result";
 
 /**
@@ -19,24 +21,13 @@ export type DeleteSecretState = { kind: "idle" } | { kind: "deleted"; message: s
 /** `checks` is what the secret stands at after the request, so the switch shows the stored state, not the click. */
 export type SecretChecksState = { kind: "idle" } | { kind: "changed"; message: string; checks: boolean } | { kind: "error"; message: string };
 
-/** The form names a repo; only GitHub's live answer says the App reaches it. Returns GitHub's spelling of the name. */
-async function reached(repo: RepoFullName): Promise<RepoFullName> {
+/** The form names a repo; only GitHub's live answer says the App reaches it. Returns the repo as GitHub names it. */
+async function reached(repo: RepoFullName): Promise<ReachableRepo> {
   const reach = await reachableRepos();
   if (reach.kind !== "listed") redirect(resultPath(reach.kind, repo));
   const found = reach.repos.find((candidate) => sameRepo(candidate.fullName, repo));
   if (!found) redirect(resultPath("not_reachable", repo));
-  return found.fullName;
-}
-
-/** Starts the workflow task that reads the repo's recipe on main and records it; the dashboard records nothing itself. */
-async function startRecipeRead(repo: RepoFullName, requestId: string): Promise<boolean> {
-  try {
-    await (await tasks()).start("syncRepo", [{ repo }], syncRepoKey(repo, { cause: "request", id: requestId }));
-    return true;
-  } catch (error) {
-    console.error(JSON.stringify({ level: "warn", component: "web", msg: "syncRepo did not start", repo, error: String(error) }));
-    return false;
-  }
+  return found;
 }
 
 const RepoForm = z.object({ repo: RepoFullName, requestId: z.uuid() });
@@ -45,8 +36,9 @@ export async function addRepository(form: FormData): Promise<void> {
   const owner = await requireCan("change_settings");
   const parsed = RepoForm.safeParse({ repo: form.get("repo"), requestId: form.get("requestId") });
   if (!parsed.success) redirect(REPOS_PATH);
-  const name = await reached(parsed.data.repo);
-  await addRepo(db().db, { repo: name, by: actorOf(owner.id), requestId: parsed.data.requestId });
+  const { fullName: name, defaultBranch } = await reached(parsed.data.repo);
+  // A name the factory cannot work from leaves the repo on the factory's own default, which the owner changes in its policy.
+  await addRepo(db().db, { repo: name, by: actorOf(owner.id), requestId: parsed.data.requestId }, BranchName.catch(DEFAULT_BRANCH).parse(defaultBranch));
   // A read that does not start now is started by reconcile, which reads every enabled repo never read.
   await startRecipeRead(name, parsed.data.requestId);
   redirect(resultPath("added", name));

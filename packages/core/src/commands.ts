@@ -85,7 +85,7 @@ export function commandsOf(facts: readonly CommandFact[]): CommandsView {
  */
 export const COMMAND_STOP_DEADLINE_MS = 20 * 60_000;
 
-/** How long a reactor run waits before it asks Render whether a running command's run is alive. */
+/** How long a reactor run waits before it asks the queue whether a running command's run is alive. */
 export const COMMAND_POLL_MS = 15_000;
 
 const TIMEOUT_EXITS: ReadonlySet<number> = new Set([124, 137]);

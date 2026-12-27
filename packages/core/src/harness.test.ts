@@ -151,14 +151,18 @@ describe("turnCredentialSource", () => {
     for (const stored of stores)
       for (const sandbox of sandboxes) {
         const direct = sandbox === null || sandbox !== "proxy";
-        expect(turnCredentialSource("claude", stored, sandbox), `${stored} in a ${sandbox} sandbox`).toBe(stored !== null && direct ? stored : "proxy");
+        expect(turnCredentialSource("claude", stored, sandbox, true), `${stored} in a ${sandbox} sandbox`).toBe(stored !== null && direct ? stored : "proxy");
       }
+  });
+
+  test("without a server key Claude is like any other harness: it runs on its stored connection or not at all", () => {
+    for (const stored of stores) for (const sandbox of sandboxes) expect(turnCredentialSource("claude", stored, sandbox, false), `${stored} in a ${sandbox} sandbox`).toBe(stored);
   });
 
   test("a provider without a server key keeps its stored connection whatever its sandbox reaches, as before sandboxes recorded a credential", () => {
     for (const harness of LOGIN_PROVIDER_IDS)
       for (const stored of stores)
-        for (const sandbox of sandboxes) expect(turnCredentialSource(harness, stored, sandbox), `${harness}: ${stored} in a ${sandbox} sandbox`).toBe(stored);
+        for (const sandbox of sandboxes) expect(turnCredentialSource(harness, stored, sandbox, true), `${harness}: ${stored} in a ${sandbox} sandbox`).toBe(stored);
   });
 });
 

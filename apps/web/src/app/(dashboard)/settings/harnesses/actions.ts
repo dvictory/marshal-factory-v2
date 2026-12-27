@@ -47,7 +47,7 @@ export async function startLogin(form: FormData): Promise<void> {
     await (await tasks()).start("connectLogin", [{ login: login.id, provider, actor: actorOf(owner.id) }], connectLoginKey(login.id));
   } catch (error) {
     console.error(JSON.stringify({ level: "warn", component: "web", msg: "connectLogin did not start", provider, error: String(error) }));
-    await endLogin(db().db, login.id, "failed", "Render could not start the sign-in sandbox. Try again.");
+    await endLogin(db().db, login.id, "failed", "The factory could not start the sign-in sandbox. Try again.");
   }
   redirect(CONNECT_PATH);
 }

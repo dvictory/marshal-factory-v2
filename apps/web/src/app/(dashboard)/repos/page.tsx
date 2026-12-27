@@ -1,5 +1,5 @@
-import { AUTONOMY_LABEL, HARNESS_IDS, type HarnessId, jobPath, turnCredentialSource, type WarmSnapshotState, missingEnv, type OnboardingJobView, onboardingStateOf, type Recipe, RECIPE_PATH, type RepoFullName, SECRET_MIN_LENGTH } from "@factory/core";
-import { listConnections, newestOnboardingJobs, listRepoPolicies, listRepoRecipes, listRepoSecrets, newestBaseSnapshotOverview, type RepoRecipe, type RepoRow, type RepoSecretInfo, type WarmSnapshotOverview, warmSnapshotOverviews } from "@factory/db";
+import { AUTONOMY_LABEL, type HarnessId, jobPath, type WarmSnapshotState, missingEnv, type OnboardingJobView, onboardingStateOf, type Recipe, RECIPE_PATH, type RepoFullName, SECRET_MIN_LENGTH } from "@factory/core";
+import { newestOnboardingJobs, listRepoPolicies, listRepoRecipes, listRepoSecrets, newestBaseSnapshotOverview, type RepoRecipe, type RepoRow, type RepoSecretInfo, type WarmSnapshotOverview, warmSnapshotOverviews } from "@factory/db";
 import type { ReachableRepo } from "@factory/github";
 import { PlugIcon } from "lucide-react";
 import Link from "next/link";
@@ -17,6 +17,7 @@ import { SettingsSection } from "@/components/kit/settings";
 import { LocalTime } from "@/components/local-time";
 import { RepoPolicyForm } from "@/components/repos/repo-policy-form";
 import { DeleteSecretButton, SecretChecksToggle, SecretForm, SecretNote, SecretNotes } from "@/components/repos/secret-form";
+import { connectedHarnesses } from "../../../jobs/start-job";
 import { requireCan } from "../../../principal";
 import { db } from "../../../services";
 import { addRepository, rebuildWarmSnapshot, refreshRecipe, setRepositoryEnabled } from "./actions";
@@ -36,17 +37,15 @@ export default async function RepositoriesPage({ searchParams }: { searchParams:
   const { result, repo, after, since } = await searchParams;
   const notice = noticeOf(result, repo);
   const warmOnCurrentBase = async () => warmSnapshotOverviews(db().db, (await newestBaseSnapshotOverview(db().db))?.newest ?? null);
-  const [registered, recipes, secrets, warm, reach, onboarding, connections] = await Promise.all([
+  const [registered, recipes, secrets, warm, reach, onboarding, connected] = await Promise.all([
     listRepoPolicies(db().db),
     listRepoRecipes(db().db),
     listRepoSecrets(db().db),
     warmOnCurrentBase(),
     reachableRepos(),
     newestOnboardingJobs(db().db),
-    listConnections(db().db),
+    connectedHarnesses(db().db),
   ]);
-  const methods = Object.fromEntries(connections.map((row) => [row.provider, row.method]));
-  const connected = HARNESS_IDS.filter((id) => turnCredentialSource(id, methods[id] ?? null, null) !== null);
   const actedOn = listOf(repo);
   // A notice about one registered repository shows in its card, where the owner clicked; any other at the top.
   const inCard = notice !== null && registered.some((row) => actedOn.includes(row.fullName));
@@ -172,7 +171,7 @@ const READ_WAIT_MS = 45_000;
 
 /** The notice for a recipe read: under way while the page polls, then landed, or a nudge once it has taken too long. */
 function readingNotice({ after, since }: { after: number; since: number }, readAt: Date | null, now: number): { text: string; tone: CardNotice["tone"]; polling: boolean } | null {
-  if (readAt !== null && readAt.getTime() > after) return { text: "Recipe read from main.", tone: "success", polling: false };
+  if (readAt !== null && readAt.getTime() > after) return { text: "Recipe read.", tone: "success", polling: false };
   if (now - since > READ_WAIT_MS) return { text: "The read has not landed yet. GitHub may be slow or unreachable: click Refresh to try again.", tone: "error", polling: false };
   return null;
 }
@@ -263,7 +262,7 @@ function Field({ title, action, children }: { title: string; action?: ReactNode;
  * Names, purposes and times only: the page never holds a value, so none can reach the HTML. A value is typed into a
  * password field and posted once.
  */
-/** `invalid`: main's recipe did not parse; `recipe` is then the last good one kept, if any. */
+/** `invalid`: the default branch's recipe did not parse; `recipe` is then the last good one kept, if any. */
 function Secrets({ repo, recipe, invalid, saved }: { repo: RepoFullName; recipe: Recipe | null; invalid: boolean; saved: RepoSecretInfo[] }) {
   const listed = recipe?.env ?? [];
   const savedOf = (name: string) => saved.find((s) => s.name === name) ?? null;
@@ -346,7 +345,7 @@ function Onboarding({ repo, read, job }: { repo: RepoFullName; read: RepoRecipe 
   const state = onboardingStateOf(read && { hash: read.recipe?.hash ?? null, error: read.error, readAt: read.readAt }, job);
   const at = read ? (
     <>
-      Read <LocalTime iso={read.readAt.toISOString()} /> at main <span className="font-mono">{read.mainSha.slice(0, 7)}</span>.
+      Read <LocalTime iso={read.readAt.toISOString()} /> on <span className="font-mono">{read.branch}</span> at <span className="font-mono">{read.mainSha.slice(0, 7)}</span>.
     </>
   ) : null;
   let tone = "text-muted-foreground";
@@ -379,7 +378,7 @@ function Onboarding({ repo, read, job }: { repo: RepoFullName; read: RepoRecipe 
     case "needs_recipe":
       line = (
         <>
-          Needs a recipe: main has no {RECIPE_PATH}. {at}
+          Needs a recipe: the default branch has no {RECIPE_PATH}. {at}
         </>
       );
       break;
@@ -401,7 +400,7 @@ function Onboarding({ repo, read, job }: { repo: RepoFullName; read: RepoRecipe 
       );
       break;
     case "landing":
-      line = <>Recipe PR merged; reading main. {jobLink(state.job)}.</>;
+      line = <>Recipe PR merged; reading it. {jobLink(state.job)}.</>;
       break;
     case "failed":
       tone = "text-destructive-foreground";
@@ -442,7 +441,7 @@ function WarmState({ repo, hasRecipe, invalid, overview }: { repo: RepoFullName;
   const stale = overview?.stale ?? null;
   const readyLine = ready ? (
     <>
-      Ready: key <span className="font-mono">{shortHash(ready.warmKey)}</span>, built <LocalTime iso={ready.finishedAt.toISOString()} /> at main <span className="font-mono">{ready.mainSha.slice(0, 7)}</span>.
+      Ready: key <span className="font-mono">{shortHash(ready.warmKey)}</span>, built <LocalTime iso={ready.finishedAt.toISOString()} /> at commit <span className="font-mono">{ready.mainSha.slice(0, 7)}</span>.
     </>
   ) : null;
   const staleLine = stale ? (
@@ -456,7 +455,7 @@ function WarmState({ repo, hasRecipe, invalid, overview }: { repo: RepoFullName;
   if (newest?.status === "building") {
     line = (
       <>
-        Building since <LocalTime iso={newest.startedAt.toISOString()} /> at main <span className="font-mono">{newest.mainSha.slice(0, 7)}</span>. {inUse}
+        Building since <LocalTime iso={newest.startedAt.toISOString()} /> at commit <span className="font-mono">{newest.mainSha.slice(0, 7)}</span>. {inUse}
       </>
     );
   } else if (newest?.status === "failed") {
@@ -473,7 +472,7 @@ function WarmState({ repo, hasRecipe, invalid, overview }: { repo: RepoFullName;
   return (
     <section aria-label={`Warm snapshot of ${repo}`} data-warm-snapshot={state} className="flex flex-col gap-1.5">
       <div className="flex min-h-6 items-center justify-between gap-2">
-        <h3 className="font-medium text-sm">Warm Render snapshot</h3>
+        <h3 className="font-medium text-sm">Warm snapshot</h3>
         {hasRecipe ? (
           <form action={rebuildWarmSnapshot}>
             <input type="hidden" name="repo" value={repo} />

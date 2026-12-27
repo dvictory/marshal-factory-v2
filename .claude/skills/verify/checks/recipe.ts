@@ -56,7 +56,7 @@ try {
 
   const broken = served.github.pushAsHuman(repo, "main", { [RECIPE_PATH]: "{ not json" });
   await page.getByRole("button", { name: `Refresh recipe of ${repo}` }).click();
-  await page.getByRole("status").getByText("Reading the recipe on main.").waitFor();
+  await page.getByRole("status").getByText("Reading the recipe on the default branch.").waitFor();
   await capture("03-refresh-started", "main");
   await reloadUntil(page, row, `Recipe invalid: ${RECIPE_PATH} is not valid JSON.`);
   await row.getByText(`Last good recipe kept (${short}).`).waitFor();

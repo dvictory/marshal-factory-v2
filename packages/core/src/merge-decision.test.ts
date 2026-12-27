@@ -9,6 +9,7 @@ const success: MergeInput["pr"]["checks"] = { kind: "read", value: { kind: "succ
 
 const input = (over: Partial<MergeInput> = {}, pr: Partial<MergeInput["pr"]> = {}): MergeInput => ({
   pr: { headSha: HEAD, draft: false, mergeable: "mergeable", checks: success, bugbot: { state: "pending" }, baseRef: "main", author: "marshal-factory[bot]", reviews: [], files: [{ path: "hello.txt", additions: 1, deletions: 0 }], filesTruncated: false, ...pr },
+  baseBranch: "main",
   headOwned: true,
   assessment: confident,
   limits: [],
@@ -50,6 +51,8 @@ describe("the merge decision", () => {
     ]);
     expect(factBlockers(input({}, { checks: { kind: "missing_permission", grant: "checksRead", needs: ["checks"], detail: "422" } }))).toEqual(["The App needs Checks read."]);
     expect(factBlockers(input({}, { baseRef: "develop" }))).toEqual(["The PR is not the factory's own PR against main."]);
+    expect(factBlockers(input({ baseBranch: "develop" }, { baseRef: "develop" })), "an attempt that works from develop merges there").toEqual([]);
+    expect(factBlockers(input({ baseBranch: "develop" }))).toEqual(["The PR is not the factory's own PR against develop."]);
     expect(factBlockers(input({}, { files: [{ path: ".factory/setup.json", additions: 1, deletions: 0 }] }))).toEqual(["The pull request edits what the checks trust: .factory/setup.json."]);
   });
 

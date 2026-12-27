@@ -96,15 +96,16 @@ test("an aborted hook read cancels its request to GitHub", async () => {
   await expect(read).rejects.toMatchObject({ name: "AbortError" });
 });
 
-test("installationRepos lists every repo each installation reaches, with its installation and visibility", async () => {
+test("installationRepos lists every repo each installation reaches, with its installation, visibility and default branch", async () => {
   github.seedRepo("acme/api", { "README.md": "api\n" }, 88);
   github.seedRepo("acme/web", { "README.md": "web\n" }, 88);
   github.privateRepos.add("acme/api");
+  github.defaultBranches.set("acme/api", "develop");
 
   expect(await app().installationRepos()).toEqual([
-    { fullName: RepoFullName.parse("acme/api"), installationId: 88, private: true },
-    { fullName: RepoFullName.parse("acme/web"), installationId: 88, private: false },
-    { fullName: repo, installationId: 77, private: false },
+    { fullName: RepoFullName.parse("acme/api"), installationId: 88, private: true, defaultBranch: "develop" },
+    { fullName: RepoFullName.parse("acme/web"), installationId: 88, private: false, defaultBranch: "main" },
+    { fullName: repo, installationId: 77, private: false, defaultBranch: "main" },
   ]);
 });
 

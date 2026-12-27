@@ -1,5 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { localWorkflowsRequested } from "@factory/core";
+import { localFactoryRequested } from "@factory/core";
 import { z } from "zod";
 import type { LinearState } from "./states";
 
@@ -9,7 +9,7 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export function linearEndpoint(env: Record<string, string | undefined>): string {
   const local = env.FACTORY_LOCAL_LINEAR_API_URL;
-  return local && localWorkflowsRequested(env) && LOOPBACK.has(new URL(local).hostname) ? local : LINEAR_API;
+  return local && localFactoryRequested(env) && LOOPBACK.has(new URL(local).hostname) ? local : LINEAR_API;
 }
 
 const TIMEOUT_MS = 15_000;

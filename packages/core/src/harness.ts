@@ -31,7 +31,14 @@ export const HARNESSES: Record<HarnessId, HarnessSpec> = {
     methods: ["api_key", "subscription"],
     signIn: "setup_token",
     serverKey: true,
-    models: [model("claude-fable-5-2", "Fable 5.2"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-haiku-5-5", "Haiku 5.5")],
+    models: [
+      model("claude-fable-5-2", "Fable 5.2"),
+      model("claude-opus-5-6", "Opus 5.6"),
+      model("claude-opus-5-5", "Opus 5.5"),
+      model("claude-sonnet-5-6", "Sonnet 5.6"),
+      model("claude-sonnet-5-5", "Sonnet 5.5"),
+      model("claude-haiku-5-5", "Haiku 5.5"),
+    ],
     egress: { proxy: [], api_key: ["api.anthropic.com"], subscription: ["api.anthropic.com"] },
     loginEgress: [],
   },
@@ -82,10 +89,11 @@ export const HARNESSES: Record<HarnessId, HarnessSpec> = {
 export const isProviderId = (value: unknown): value is ProviderId => PROVIDER_IDS.some((id) => id === value);
 export const isLoginProviderId = (value: unknown): value is LoginProviderId => LOGIN_PROVIDER_IDS.some((id) => id === value);
 
-export function turnCredentialSource(harness: HarnessId, stored: ConnectionMethod | null, sandbox: CredentialSource | null): CredentialSource | null {
+/** `serverKey` is whether the dashboard holds a key for the model proxy to send. Null means the harness is not connected. */
+export function turnCredentialSource(harness: HarnessId, stored: ConnectionMethod | null, sandbox: CredentialSource | null, serverKey: boolean): CredentialSource | null {
   const spec = HARNESSES[harness];
   const reachable = (source: CredentialSource) => sandbox === null || spec.egress[source].every((host) => spec.egress[sandbox].includes(host));
-  const candidates: (CredentialSource | null)[] = [stored, spec.serverKey ? "proxy" : null];
+  const candidates: (CredentialSource | null)[] = [stored, spec.serverKey && serverKey ? "proxy" : null];
   return candidates.find((source): source is CredentialSource => source !== null && reachable(source)) ?? stored;
 }
 

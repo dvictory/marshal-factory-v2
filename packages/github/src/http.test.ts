@@ -4,19 +4,19 @@ import { z } from "zod";
 
 const answering = (status: number, body: unknown) => async () => Response.json(body, { status });
 
-test("the local GitHub seam stays off on Render, without local workflows, and for a non-loopback address", async () => {
+test("the local GitHub seam stays off in production, without a local factory, and for a non-loopback address", async () => {
   const seen: string[] = [];
   const recording = async (url: string) => {
     seen.push(url);
     return new Response(null, { status: 204 });
   };
-  const local = { FACTORY_LOCAL_GITHUB_API_URL: "http://127.0.0.1:4555", RENDER_USE_LOCAL_DEV: "true" };
+  const local = { FACTORY_LOCAL_GITHUB_API_URL: "http://127.0.0.1:4555", FACTORY_LOCAL_DEV: "true" };
   const envs = [
     local,
-    { ...local, RENDER: "true" },
-    { ...local, RENDER_USE_LOCAL_DEV: undefined },
+    { ...local, FACTORY_ENV: "production" },
+    { ...local, FACTORY_LOCAL_DEV: undefined },
     { ...local, FACTORY_LOCAL_GITHUB_API_URL: "https://github.example.com" },
-    { RENDER_USE_LOCAL_DEV: "true" },
+    { FACTORY_LOCAL_DEV: "true" },
   ];
   for (const env of envs) await gitHubFetch(env, recording)("https://api.github.com/app/installations?per_page=100", {});
   expect(seen).toEqual([

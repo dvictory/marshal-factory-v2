@@ -261,7 +261,7 @@ function useRetry(card: BoardCard, offer: JobActions["retryJob"], drafts: Drafts
           placeholder={`What should attempt ${next} do differently? (optional)`}
         />
         <p className="text-xs text-muted-foreground">
-          {offer !== true ? NO_TEXT[offer.no] : `Attempt ${next} starts from main on a fresh branch${card.pr ? `, and PR #${card.pr.number} is closed as superseded` : ""}.`}
+          {offer !== true ? NO_TEXT[offer.no] : `Attempt ${next} starts from the repo's default branch, on a fresh one${card.pr ? `, and PR #${card.pr.number} is closed as superseded` : ""}.`}
         </p>
         <FormError state={state} />
       </form>

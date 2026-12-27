@@ -83,7 +83,7 @@ async function attemptPr(deps: PrDeps, handoff: PrHandoff, lastAttempt: boolean)
   const { set: changes, containsBase } = await host.changes(handoff.turn, handoff.base.sha);
   await deps.crash("after-changes");
   if (handoff.baseRefreshed && !containsBase) {
-    return { kind: "failed", reason: "base_not_merged", detail: `the checkout's HEAD does not contain main at ${handoff.base.sha.slice(0, 12)}, which the factory fetched` };
+    return { kind: "failed", reason: "base_not_merged", detail: `the checkout's HEAD does not contain ${handoff.base.branch} at ${handoff.base.sha.slice(0, 12)}, which the factory fetched` };
   }
   if (changes.files.length === 0 && !changes.truncated) return { kind: "empty" };
   const scope = await recipeChangeScope(deps, handoff);

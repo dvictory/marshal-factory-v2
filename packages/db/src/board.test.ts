@@ -221,7 +221,7 @@ describeDb("the board's projected facts", () => {
     const a = await claim("Fold the facts");
     const record = async (fact: TurnFact) => recordTurnFact(pg.db, await loadTurnProgress(pg.db, a.turn), fact);
     const facts: TurnFact[] = [
-      { kind: "sandbox_reserved", name: "fx-facts", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-facts", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-facts", sandboxId, snapshotId: SnapshotId.parse("snp-facts1"), credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/facts", baseSha: "a".repeat(40), mode: "scratch" },
       { kind: "turn_started", runId: "trn-facts", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
@@ -253,7 +253,7 @@ describeDb("the board's projected facts", () => {
     const a = await claim("Survive the deploy");
     const record = async (fact: TurnFact) => recordTurnFact(pg.db, await loadTurnProgress(pg.db, a.turn), fact);
     for (const fact of [
-      { kind: "sandbox_reserved", name: "fx-heal", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-heal", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-heal", sandboxId, snapshotId: SnapshotId.parse("snp-heal1"), credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/heal", baseSha: "b".repeat(40), mode: "scratch" },
       { kind: "turn_started", runId: "trn-heal", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

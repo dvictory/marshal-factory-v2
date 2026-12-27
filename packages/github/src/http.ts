@@ -1,4 +1,4 @@
-import { localWorkflowsRequested } from "@factory/core";
+import { localFactoryRequested } from "@factory/core";
 import { z } from "zod";
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -9,12 +9,12 @@ const TIMEOUT_MS = 30_000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /**
- * The verify harness serves a fake GitHub on a loopback port. FACTORY_LOCAL_GITHUB_API_URL reaches it only off Render, with local
- * workflows requested, and at a loopback address, so a stray value on a deploy leaves every caller on api.github.com.
+ * The verify harness serves a fake GitHub on a loopback port. FACTORY_LOCAL_GITHUB_API_URL reaches it only off production, with a
+ * local factory requested, and at a loopback address, so a stray value on a deploy leaves every caller on api.github.com.
  */
 export function gitHubFetch(env: Record<string, string | undefined>, fetchFn: Fetch = fetch): Fetch {
   const local = env.FACTORY_LOCAL_GITHUB_API_URL;
-  if (!local || !localWorkflowsRequested(env) || !LOOPBACK.has(new URL(local).hostname)) return fetchFn;
+  if (!local || !localFactoryRequested(env) || !LOOPBACK.has(new URL(local).hostname)) return fetchFn;
   const base = local.replace(/\/$/, "");
   return (url, init) => fetchFn(url.startsWith(GITHUB_API) ? base + url.slice(GITHUB_API.length) : url, init);
 }

@@ -42,7 +42,7 @@ const render = (cards: BoardCard[]) =>
   renderToString(
     <BoardProvider initial={cards} readAt={READ_AT}>
       <NeedsYouLink />
-      <NewJobForm submissionId="00000000-0000-4000-8000-000000000000" login="octocat" repos={[{ fullName: "acme/web", preset: { harness: "claude", model: null } }, { fullName: "acme/api", preset: { harness: "claude", model: null } }]} connected={{ claude: "api_key" }} preset={{ harness: "claude", model: null }} />
+      <NewJobForm submissionId="00000000-0000-4000-8000-000000000000" login="octocat" repos={[{ fullName: "acme/web", preset: { harness: "claude", model: null } }, { fullName: "acme/api", preset: { harness: "claude", model: null } }]} connected={["claude"]} preset={{ harness: "claude", model: null }} />
     </BoardProvider>,
   );
 

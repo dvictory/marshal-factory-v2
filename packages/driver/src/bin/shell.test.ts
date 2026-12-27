@@ -30,7 +30,7 @@ describe("agentEnv", () => {
   test("every harness gets the base image's headless browser and no version check that egress would block", () => {
     for (const harness of HARNESS_IDS) {
       const env = agentEnv(HARNESS_PROFILES[harness], { ...base, harness, auth: { kind: "api_key", value: KEY } }, null, "/c");
-      expect(env, harness).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: "/usr/local/bin/chrome-headless-shell", AGENT_BROWSER_NO_VERSION_CHECK: "1" });
+      expect(env, harness).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: "/usr/local/bin/chrome-headless-shell", AGENT_BROWSER_NO_VERSION_CHECK: "1", AGENT_BROWSER_ARGS: "--no-sandbox" });
     }
   });
 

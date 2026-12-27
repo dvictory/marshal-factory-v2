@@ -83,7 +83,7 @@ describeDb("advanceJob against Postgres", () => {
   }
 
   const attached: TurnFact[] = [
-    { kind: "sandbox_reserved", name: "fx-reactor", recipeHash: null },
+    { kind: "sandbox_reserved", name: "fx-reactor", recipeHash: null, baseBranch: "main" },
     { kind: "sandbox_attached", name: "fx-reactor", sandboxId, snapshotId: SnapshotId.parse("snp-reactor1"), credential: "proxy" },
     { kind: "workspace_prepared", path: "/workspace/reactor", baseSha: "e".repeat(40), mode: "clone" },
     { kind: "turn_started", runId: "trn-turn", sandboxId, deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },
@@ -487,7 +487,7 @@ describeDb("advanceJob against Postgres", () => {
     expect((await pg.db.select({ stage: schema.jobs.stage }).from(schema.jobs).where(eq(schema.jobs.id, c.job)))[0]?.stage).toBe("failed");
   });
 
-  test("a cancel Render refuses does not hold back the stop file", async () => {
+  test("a cancel the queue refuses does not hold back the stop file", async () => {
     const c = await claim();
     const { deps: d, tasks, delivered } = deps(fakeRender(() => "running"));
     await dispatchTurn(pg.db, tasks, c.turn);
@@ -518,7 +518,7 @@ describeDb("advanceJob against Postgres", () => {
   async function withPr({ recipeHash = null }: { recipeHash?: RecipeHash | null } = {}) {
     const c = await claim();
     const [reserved, ...rest] = attached;
-    await record(c.turn, [{ ...reserved!, kind: "sandbox_reserved", name: "fx-reactor", recipeHash }, ...rest, { kind: "turn_ended", outcome: "done", lastSeq: 0, costUsd: null }, { kind: "pr_dispatched", requestSeq: null, runId: "trn-pr-1", generation: 1 }]);
+    await record(c.turn, [{ ...reserved!, kind: "sandbox_reserved", name: "fx-reactor", recipeHash, baseBranch: "main" }, ...rest, { kind: "turn_ended", outcome: "done", lastSeq: 0, costUsd: null }, { kind: "pr_dispatched", requestSeq: null, runId: "trn-pr-1", generation: 1 }]);
     await recordPrResult(pg.db, await loadPrHandoff(pg.db, { job: c.job, attempt: c.attempt, turn: c.turn, requestSeq: null }), { kind: "opened", number: 1, url: "https://github.com/acme/web/pull/1", headSha: HEAD }, "trn-pr-1");
     const github = new FakeGitHub();
     github.seedRepo("acme/web", { "README.md": "hi\n" });
@@ -547,6 +547,19 @@ describeDb("advanceJob against Postgres", () => {
     const reads = logs.filter((l) => l.msg === "github.reads").map((l) => l.fields?.gets as number);
     expect(reads).toHaveLength(3);
     expect(Math.max(...reads)).toBeLessThanOrEqual(8);
+  });
+
+  test("a check that failed and then passed on the same commit reads passed, and starts no fix turn", async () => {
+    const { c, github, deps: d, logs, tasks } = await withPr();
+    const review = (id: number, conclusion: string, suite: number) => ({ id, name: "claude-review", status: "completed", conclusion, app: "github-actions", suite }) as const;
+    github.checkRuns.set(HEAD, [review(42, "success", 2), review(41, "failure", 1)]);
+    github.workflowRuns.set(HEAD, [2, 1].map((suite) => ({ suite, workflow: 9, event: "pull_request", branch: "factory/FAC-1" })));
+    github.rules = { required: ["claude-review"] };
+    await advanceJob(d, { job: c.job });
+    expect((await jobRow(c))?.checks).toEqual({ kind: "read", value: { kind: "success", names: ["claude-review"] } });
+    expect(tasks.starts.filter((s) => s.task === "runTurn")).toHaveLength(0);
+    const [gets] = logs.filter((l) => l.msg === "github.reads").map((l) => l.fields?.gets as number);
+    expect(gets, "the dearest full read").toBe(GITHUB_READS.fullObserve + GITHUB_READS.workflowRuns);
   });
 
   test("red CI at the head starts one ci_fix turn whose prompt holds the failing test's log tail, within the evidence run's budget", async () => {
@@ -599,7 +612,7 @@ describeDb("advanceJob against Postgres", () => {
 
   test("a PR head with pinned checks starts one runChecks: two kicks start it once, a new head starts another, a repo without checks none", async () => {
     const recipe: Recipe = { setup: [], checks: { test: "bun test" } };
-    await recordRecipeRead(pg.db, RepoFullName.parse("acme/web"), "f".repeat(40), { kind: "ok", recipe }, new Date(), null);
+    await recordRecipeRead(pg.db, RepoFullName.parse("acme/web"), { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe }, new Date(), null);
     const { c, github, deps: d, tasks } = await withPr({ recipeHash: recipeHashOf(recipe) });
     github.checkRuns.set(HEAD, [{ id: 3, name: "test", status: "completed", conclusion: "success", app: "github-actions" }]);
     await Promise.all([advanceJob(d, { job: c.job }), advanceJob(d, { job: c.job })]);
@@ -625,7 +638,7 @@ describeDb("advanceJob against Postgres", () => {
 
   test("a runChecks run that ended without a result is recorded lost once, and its head is not started again", async () => {
     const recipe: Recipe = { setup: [], checks: { lint: "true" } };
-    await recordRecipeRead(pg.db, RepoFullName.parse("acme/web"), "f".repeat(40), { kind: "ok", recipe }, new Date(), null);
+    await recordRecipeRead(pg.db, RepoFullName.parse("acme/web"), { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe }, new Date(), null);
     const { c, github, deps: d, tasks } = await withPr({ recipeHash: recipeHashOf(recipe) });
     github.checkRuns.set(HEAD, [{ id: 3, name: "test", status: "completed", conclusion: "success", app: "github-actions" }]);
     await advanceJob(d, { job: c.job });

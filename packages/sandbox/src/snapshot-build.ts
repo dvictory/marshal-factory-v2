@@ -63,7 +63,7 @@ export type BuilderSpec = Omit<CreateSandbox, "groupId" | "source">;
 export interface SnapshotRecipe<T> {
   create(spec: BuilderSpec): Promise<SandboxInfo>;
   egress: NetworkPolicy;
-  /** Render's name for the snapshot. */
+  /** The snapshot's label on the sandbox host. */
   snapshotName: string;
   /** Starts each heartbeat's log line, such as `base_snapshot.heartbeat hash=<hash>`. */
   heartbeatLabel: string;
@@ -114,7 +114,7 @@ export async function buildUnderLease<Id extends string, Ready, T>(deps: LeasedB
 }
 
 /**
- * The first ready row whose snapshot Render still reports available. A snapshot Render answers 404 for, or reports failed,
+ * The first ready row whose snapshot the sandbox host still reports available. A snapshot it answers 404 for, or reports failed,
  * retires its row and the next is tried; one still creating means a row was marked ready too early, which throws.
  */
 export async function usableReady<R extends { id: string; snapshotId: SnapshotId }>(
@@ -126,9 +126,9 @@ export async function usableReady<R extends { id: string; snapshotId: SnapshotId
   for (let existing = await rows.find(); existing; existing = await rows.find()) {
     const found = await sandboxes.getSnapshot(groupId, existing.snapshotId);
     if (found?.status === "available") return existing;
-    if (found?.status === "creating") throw new Error(`ready snapshot build ${existing.id} points at ${existing.snapshotId}, which Render reports still creating`);
+    if (found?.status === "creating") throw new Error(`ready snapshot build ${existing.id} points at ${existing.snapshotId}, which is still creating`);
     const retired = await rows.retire(existing.id);
-    log("ready snapshot is gone", { buildId: existing.id, snapshotId: existing.snapshotId, renderStatus: found?.status ?? "not found", retired });
+    log("ready snapshot is gone", { buildId: existing.id, snapshotId: existing.snapshotId, snapshotStatus: found?.status ?? "not found", retired });
   }
   return null;
 }

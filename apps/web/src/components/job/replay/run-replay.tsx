@@ -456,7 +456,7 @@ function Header({ job, view, status, now, liveSince, titled }: { job: string; vi
               {turn?.credential ? ` · ${CREDENTIAL_TEXT[turn.credential]}` : null}
             </span>
             <span className="tabular-nums">Attempt {view.attempt}</span>
-            {sandbox !== "none" ? <span data-sandbox={sandbox}>{sandbox === "kept" ? "Render sandbox kept" : "Render sandbox"}</span> : null}
+            {sandbox !== "none" ? <span data-sandbox={sandbox}>{sandbox === "kept" ? "Sandbox kept" : "Sandbox"}</span> : null}
             {!turn && view.stage === "queued" ? (
               <WaitingForSlot />
             ) : turn && isTerminalTurn(turn.state) ? (

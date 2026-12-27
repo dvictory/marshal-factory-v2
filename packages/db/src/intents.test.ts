@@ -44,7 +44,7 @@ describeDb("recordIntent answers on Postgres", () => {
   async function waitingJob() {
     const c = started(await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Rename the key", repo: RepoFullName.parse("acme/web"), claimedBy: "owner" }, NO_LIMIT));
     for (const fact of [
-      { kind: "sandbox_reserved", name: "fx-intent", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-intent", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-intent", sandboxId, snapshotId: SnapshotId.parse("snp-intent1"), credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/intent", baseSha: "d".repeat(40), mode: "clone" },
       { kind: "turn_started", runId: "trn-1", sandboxId, deadline: new Date(Date.now() + 60_000), credential: "proxy" },
@@ -573,7 +573,7 @@ describeDb("submitIntent with two principals on Postgres", () => {
     const owner = principalOf({ id: "owner1", githubLogin: "octocat" }, "owner");
     const member = principalOf({ id: "member1", githubLogin: "hubot" }, "member");
     const c = started(await claimJob(pg.db, { source: "dashboard", externalId: randomUUID(), task: "Add a README", repo: RepoFullName.parse("acme/web"), claimedBy: owner.actor }, NO_LIMIT));
-    const noTasks = () => Promise.reject(new Error("no Render in this test"));
+    const noTasks = () => Promise.reject(new Error("no queue in this test"));
     expect(await submitIntent(pg.db, noTasks, member, c.job, { kind: "steer", text: "Use tabs.", requestId: randomUUID() })).toMatchObject({ ok: true, kicked: false });
     expect(await submitIntent(pg.db, noTasks, owner, c.job, { kind: "stop", requestId: randomUUID(), reason: "owner" })).toMatchObject({ ok: true });
     const stream = await readStream(pg.db, jobStream(c.job));

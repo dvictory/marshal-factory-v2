@@ -70,6 +70,12 @@ describe("spend", () => {
   });
 });
 
+test("an attempt off another branch than main says so, and one on main stays quiet", () => {
+  const reserved = (payload: { name: string; base_branch?: string }) => foldFeed(EMPTY_VIEW, [...claimed(), at({ type: "sandbox.reserved", payload }, "attempt")]).items.at(-1);
+  expect(reserved({ name: "fx-a", base_branch: "develop" })).toMatchObject({ kind: "notice", level: "info", text: "This attempt works from develop." });
+  expect(reserved({ name: "fx-a" })).not.toMatchObject({ kind: "notice" });
+});
+
 test("job.claimed gives the view the job's harness, model and where they came from, and a view before it reads Claude on its default from nowhere", () => {
   expect(EMPTY_VIEW).toMatchObject({ harness: { harness: "claude", model: null }, harnessFrom: null });
   const codex = at({ type: "job.claimed", payload: { key: "d-abc", title: "Create hello.txt", repo: RepoFullName.parse("acme/web"), harness: "codex", model: "gpt-6.2-sol", harness_from: "repo" } }, "job");
@@ -524,7 +530,7 @@ describe("attempts", () => {
       at({ type: "attempt.retry_refused", payload: { from: ONE, request_id: requestId, reason: "close_refused", detail } }, "job"),
     ]);
     expect(merged.retryRefused).toEqual({ requestId, reason: "close_refused", detail, close: { number: 40, merged: true } });
-    expect(merged.items.at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("PR #40 was merged on GitHub before the factory could close it, so its work is on main.") });
+    expect(merged.items.at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("PR #40 was merged on GitHub before the factory could close it, so its work is on the base branch.") });
 
     const refused = foldFeed(asked, [closeStarted(40), at({ type: "effect.finished", payload: { effect_id: effectId, attempt: 1, result: { kind: "refused", reasons: ["The factory has not observed its own PR's author yet."] } } }, "job")]);
     expect(refused.items.at(-1)).toMatchObject({ kind: "notice", level: "warn", text: "PR #40 was not closed: The factory has not observed its own PR's author yet." });

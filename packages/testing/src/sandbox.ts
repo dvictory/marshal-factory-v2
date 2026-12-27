@@ -162,7 +162,7 @@ export class FakeSandboxApi {
       if (!snapshot) throw notFound(`snapshot ${input.snapshotId}`);
       return { ...snapshot, kind: "filesystem", sizeBytes: snapshot.status === "available" ? 380_952_222 : null };
     },
-    /** Like Render: a snapshot already deleted answers 204 too. */
+    /** Like the Incus backend: a snapshot already deleted answers 204 too. */
     delete: async (input: { sandboxGroupId: string; snapshotId: string }) => {
       await this.enter("snapshots.delete");
       const index = this.snapshotList.findIndex((candidate) => candidate.id === input.snapshotId && candidate.sandboxGroupId === input.sandboxGroupId);

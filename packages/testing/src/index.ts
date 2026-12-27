@@ -12,3 +12,4 @@ export * from "./identity-provider";
 export * from "./linear";
 export * from "./slack";
 export * from "./png";
+export * from "./incus";

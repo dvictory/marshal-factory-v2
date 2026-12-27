@@ -28,7 +28,7 @@ test("AttemptNumber is a positive integer", () => {
   for (const bad of [0, -1, 1.5]) expect(AttemptNumber.safeParse(bad).success, String(bad)).toBe(false);
 });
 
-test("Render ids keep their prefixes apart, as the API prints them", () => {
+test("Sandbox host ids keep their prefixes apart, as Incus instances and snapshots carry them", () => {
   expect(SandboxId.safeParse("sbx-18p4gdc2crku7bikc738990cg").success).toBe(true);
   expect(SnapshotId.safeParse("snp-dc2cstj5lo3g009g81v0").success).toBe(true);
   expect(SandboxGroupId.safeParse("sbg-dc2crkm7bikc73899050").success).toBe(true);

@@ -62,7 +62,7 @@ function Sources({ r, now }: { r: HealthReadings; now: Date }) {
                 Last delivery <When at={source.last.at} now={now} />: <span className="font-mono text-xs">{source.last.event}</span>, {source.last.verdict}. {source.lastDay} in the last 24 hours.
               </span>
             ) : (
-              <span>No delivery recorded yet.</span>
+              <span>{r.ingress === "poll" ? "Polled every 5 minutes, no webhook." : "No delivery recorded yet."}</span>
             )}
           </li>
         ))}
@@ -101,11 +101,11 @@ function Connections({ r, now }: { r: HealthReadings; now: Date }) {
 }
 
 function groupLine(group: SweepGroup): string {
-  if (group.state === "not_listed") return "Not found in the Render workspace";
-  if (group.state === "list_failed") return "Unknown, Render's group list could not be read";
-  if (group.state === "invalid_id") return "Unknown, RENDER_SANDBOX_GROUP_ID is not a group id";
-  if (group.limit === "none") return `${group.inGroup} live. Render reported no limit for the group.`;
-  if (group.limit === "unreadable") return `${group.inGroup} live. Render's limit for the group could not be read.`;
+  if (group.state === "not_listed") return "Not found on the sandbox host";
+  if (group.state === "list_failed") return "Unknown, the sandbox host did not answer";
+  if (group.state === "invalid_id") return "Unknown, FACTORY_SANDBOX_GROUP_ID is not a group id";
+  if (group.limit === "none") return `${group.inGroup} live. The host reported no limit for the group.`;
+  if (group.limit === "unreadable") return `${group.inGroup} live. The host's limit for the group could not be read.`;
   return `${group.inGroup} of ${group.limit} live`;
 }
 
@@ -123,7 +123,7 @@ function Sandboxes({ r, now }: { r: HealthReadings; now: Date }) {
       <dd data-group={group.state} {...(group.state === "counted" ? { "data-in-group": group.inGroup, "data-limit": group.limit } : {})}>
         {groupLine(group)}
       </dd>
-      <dt>Workspace</dt>
+      <dt>Sandbox host</dt>
       <dd>{listed} live</dd>
       <dt>Counted</dt>
       <dd>
@@ -228,9 +228,9 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
     {
       id: "sources",
       title: "Sources",
-      description: "Where jobs come from, and the last delivery each one sent.",
+      description: r.ingress === "poll" ? "Where jobs come from. The factory reads each one every 5 minutes." : "Where jobs come from, and the last delivery each one sent.",
       ...health.sources,
-      reading: `${r.sources.map((source) => SOURCE_LABEL[source.source]).join(", ")} · ${plural(r.sources.reduce((n, source) => n + source.lastDay, 0), "delivery", "deliveries")} in 24h`,
+      reading: `${r.sources.map((source) => SOURCE_LABEL[source.source]).join(", ")} · ${r.ingress === "poll" ? "polled every 5 minutes" : `${plural(r.sources.reduce((n, source) => n + source.lastDay, 0), "delivery", "deliveries")} in 24h`}`,
       updated: whenOr(lastDelivery, now),
       detail: <Sources r={r} now={now} />,
       fix: fix("/setup/github-app", "Open the GitHub App setup"),
@@ -249,9 +249,9 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
     {
       id: "sandboxes",
       title: "Sandboxes",
-      description: "Live Render sandboxes, from the last sweep.",
+      description: "Live Incus sandboxes, from the last sweep.",
       ...health.sandboxes,
-      reading: r.sweep ? `${groupShort(r.sweep.reading.group)} · ${r.sweep.reading.listed} in the workspace` : "No sweep yet",
+      reading: r.sweep ? `${groupShort(r.sweep.reading.group)} · ${r.sweep.reading.listed} on the host` : "No sweep yet",
       updated: whenOr(r.sweep?.at, now),
       detail: <Sandboxes r={r} now={now} />,
       fix: null,
@@ -259,7 +259,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
     {
       id: "reconcile",
       title: "Reconcile",
-      description: "A Render Workflows task that a Render Cron Job starts when something is due, at least every 10 minutes. It kicks due jobs, builds snapshots and sweeps sandboxes.",
+      description: "A queue task that a systemd timer starts when something is due, at least every 10 minutes. It kicks due jobs, builds snapshots and sweeps sandboxes.",
       ...health.reconcile,
       reading: tickSummary(r.tick?.steps ?? null),
       updated: whenOr(r.tick?.at, now),
@@ -269,7 +269,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Promi
     {
       id: "snapshots",
       title: "Snapshots",
-      description: "The base image, a Render sandbox snapshot every sandbox starts from, and each repo's warm snapshot.",
+      description: "The base image, a ZFS snapshot every sandbox starts from, and each repo's warm snapshot.",
       ...health.snapshots,
       reading: `Base: ${BASE[r.base].toLowerCase()}${r.warm.length > 0 ? ` · ${warmReady} of ${plural(r.warm.length, "repo")} warm` : ""}`,
       updated: whenOr(newestBase?.finishedAt ?? newestBase?.startedAt, now),

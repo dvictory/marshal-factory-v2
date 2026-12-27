@@ -65,7 +65,7 @@ describeDb("the LLM call ledger on Postgres", () => {
   async function runningTurn(): Promise<TurnId> {
     const { turn } = await claim();
     for (const fact of [
-      { kind: "sandbox_reserved", name: "fx-llm", recipeHash: null },
+      { kind: "sandbox_reserved", name: "fx-llm", recipeHash: null, baseBranch: "main" },
       { kind: "sandbox_attached", name: "fx-llm", sandboxId, snapshotId: SnapshotId.parse("snp-llm1"), credential: "proxy" },
       { kind: "workspace_prepared", path: "/workspace/llm", baseSha: "c".repeat(40), mode: "scratch" },
       { kind: "turn_started", runId: "trn-llm", sandboxId, deadline, credential: "proxy" },

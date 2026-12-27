@@ -1,6 +1,6 @@
 "use client";
 
-import { AUTONOMY_LABEL, AUTONOMY_LEVELS, type Autonomy, BUGBOT_WAIT_MS, HARNESS_IDS, HARNESSES, type HarnessId, MAX_RUNNING_LIMIT, type RepoPolicy } from "@factory/core";
+import { AUTONOMY_LABEL, AUTONOMY_LEVELS, type Autonomy, BRANCH_NAME_MAX, BUGBOT_WAIT_MS, HARNESS_IDS, HARNESSES, type HarnessId, MAX_RUNNING_LIMIT, type RepoPolicy } from "@factory/core";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { HarnessLogo } from "@/components/brand/harness-logo";
@@ -30,8 +30,8 @@ const AUTONOMY_HINT: Record<Autonomy, string> = {
 };
 
 /** What the fields show, as typed: the cap stays a string so a spelling the save would refuse is still an edit. */
-type Values = { autonomy: Autonomy; maxRunning: string; defaultHarness: HarnessId | ""; defaultModel: string; requireBugbot: boolean };
-const KEYS = ["autonomy", "maxRunning", "defaultHarness", "defaultModel", "requireBugbot"] as const;
+type Values = { autonomy: Autonomy; maxRunning: string; defaultHarness: HarnessId | ""; defaultModel: string; requireBugbot: boolean; defaultBranch: string };
+const KEYS = ["autonomy", "maxRunning", "defaultHarness", "defaultModel", "requireBugbot", "defaultBranch"] as const;
 
 const sameValues = (a: Values, b: Values) => KEYS.every((key) => a[key] === b[key]);
 
@@ -41,6 +41,7 @@ const policyValues = (policy: RepoPolicy): Values => ({
   defaultHarness: policy.defaultHarness ?? "",
   defaultModel: policy.defaultModel ?? "",
   requireBugbot: policy.requireBugbot,
+  defaultBranch: policy.defaultBranch,
 });
 
 /** A disabled model select is left out of the form data, which is the harness default it shows. */
@@ -50,6 +51,7 @@ const sentValues = (data: FormData): Values => ({
   defaultHarness: String(data.get("defaultHarness") ?? "") as HarnessId | "",
   defaultModel: String(data.get("defaultModel") ?? ""),
   requireBugbot: data.get("requireBugbot") === "on",
+  defaultBranch: String(data.get("defaultBranch") ?? ""),
 });
 
 /**
@@ -64,6 +66,7 @@ const rebased = (next: RepoPolicy, base: RepoPolicy, shown: Values): Values => {
     autonomy: edited("autonomy") ? shown.autonomy : start.autonomy,
     maxRunning: edited("maxRunning") ? shown.maxRunning : start.maxRunning,
     requireBugbot: edited("requireBugbot") ? shown.requireBugbot : start.requireBugbot,
+    defaultBranch: edited("defaultBranch") ? shown.defaultBranch : start.defaultBranch,
     ...(edited("defaultHarness") || edited("defaultModel") ? { defaultHarness: shown.defaultHarness, defaultModel: shown.defaultModel } : { defaultHarness: start.defaultHarness, defaultModel: start.defaultModel }),
   };
 };
@@ -238,6 +241,12 @@ export function RepoPolicyForm({
           </NativeSelect>
           <FieldDescription id={`${id}-model-help`}>{harness === "" ? "Pick a harness to choose its model. Until then jobs use the workspace default model." : "Harness default lets the harness pick."}</FieldDescription>
           {fieldError("defaultModel")}
+        </Field>
+        <Field className="sm:col-span-2">
+          <FieldLabel htmlFor={`${id}-branch`}>Default branch</FieldLabel>
+          <Input id={`${id}-branch`} {...invalid("defaultBranch", `${id}-branch-help`)} name="defaultBranch" required maxLength={BRANCH_NAME_MAX} autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} readOnly={pending} defaultValue={loaded.start.defaultBranch} className="font-mono sm:max-w-64" />
+          <FieldDescription id={`${id}-branch-help`}>New jobs start from this branch and merge into it. A job already running keeps the branch it started from. GitHub&apos;s own default branch does not change.</FieldDescription>
+          {fieldError("defaultBranch")}
         </Field>
         <Field inert={pending} className="flex-row gap-3 sm:col-span-2">
           <input id={`${id}-bugbot`} name="requireBugbot" type="checkbox" defaultChecked={loaded.start.requireBugbot} className="mt-0.5 size-4 shrink-0 accent-primary" />

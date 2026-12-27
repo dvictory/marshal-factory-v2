@@ -1,6 +1,5 @@
 import { AttemptNumber, checksKey, JobId, parseRecipe, RECIPE_PATH, shortSha } from "@factory/core";
-import { checksSandboxNameOf, recipeHashOf } from "@factory/db";
-import { renderTasks } from "@factory/sandbox";
+import { checksSandboxNameOf, createDatabase, pgTasks, recipeHashOf } from "@factory/db";
 import { $ } from "bun";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -47,6 +46,7 @@ const parsed = parseRecipe(JSON.stringify(RECIPE));
 if (!parsed.ok) throw new Error(`the check's recipe must parse: ${parsed.error}`);
 const short = recipeHashOf(parsed.recipe).slice(0, 12);
 const env = runEnv();
+const database = createDatabase(env.DATABASE_URL ?? "", 1);
 const served = await serveFakeGitHub({ [repo]: { installation: 7, files: { "README.md": "checks\n", [RECIPE_PATH]: JSON.stringify(RECIPE) } } });
 const dashboard = await openDashboard("recipe-checks");
 const { page, note, capture } = dashboard;
@@ -63,10 +63,7 @@ try {
   await page.getByRole("status").getByText(`API_TOKEN saved for ${repo}.`).waitFor();
   note({ step: "repo added with its recipe and API_TOKEN saved", repo, short });
 
-  const tasks = (() => {
-    for (const [name, value] of Object.entries(env)) process.env[name] = value;
-    return renderTasks(env.RENDER_API_KEY ?? "local-dev", env.FACTORY_WORKFLOW_SLUG ?? "local", { localDev: true });
-  })();
+  const tasks = pgTasks(database.db);
   const timeline = page.getByRole("list", { name: "Activity log" });
   const attempt = AttemptNumber.parse(1);
   type Finished = { sha: string; producer: string; checks: { name: string; passed: boolean; outputTail: string }[]; error: string | null };
@@ -160,4 +157,5 @@ try {
 } finally {
   await dashboard.close();
   await served.stop();
+  await database.end();
 }

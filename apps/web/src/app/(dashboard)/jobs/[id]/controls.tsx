@@ -323,7 +323,7 @@ const KEPT_SANDBOX_DAYS = JOB_LIMITS.keptSandboxMs / 86_400_000;
 
 /** A stopped job is a failed one, so the reactor keeps its sandbox as it keeps any failed job's. */
 export const stoppingText = (sandbox: boolean) =>
-  sandbox ? `Stopping. The turn ends, then the job stops. Its Render sandbox is kept for ${KEPT_SANDBOX_DAYS} days.` : "Stopping. The turn ends, then the job stops.";
+  sandbox ? `Stopping. The turn ends, then the job stops. Its sandbox is kept for ${KEPT_SANDBOX_DAYS} days.` : "Stopping. The turn ends, then the job stops.";
 
 /** The message box and Interrupt. Their states come from the facts in the view, never from an action's return value. Stop lives in the job's header. */
 export function JobControls({ job, view }: { job: string; view: JobView }) {
@@ -402,15 +402,15 @@ export function RetryRevertButton({ job }: { job: string }) {
 }
 
 const WATCH_TITLE = {
-  watching: "Watching main",
+  watching: "Watching the merge",
   window_passed: "The watch window ended",
   reverting: "Reverting",
   retrying: "Retrying the revert",
-  green: "Main stayed green",
+  green: "The checks stayed green",
   expired: "The watch ended",
-  red_preexisting: "Main was already red",
+  red_preexisting: "The branch was already red",
   reverted: "Reverted",
-  revert_failed: "Main is red; the revert failed",
+  revert_failed: "The branch is red; the revert failed",
 } as const;
 
 function WatchPanel({ job, view }: { job: string; view: JobView }) {
@@ -420,7 +420,7 @@ function WatchPanel({ job, view }: { job: string; view: JobView }) {
   const failed = watch.state === "revert_failed";
   const passed = watch.state === null && Date.now() >= watchUntil(watch).getTime();
   const title = passed ? "window_passed" : (watch.state ?? "watching");
-  const detail = watch.state === null ? (passed ? null : "The factory reads main's checks at the merge for 60 minutes, and reverts the merge if it turned main red.") : watch.detail;
+  const detail = watch.state === null ? (passed ? null : "The factory reads the merge's checks for 60 minutes, and reverts it if it turned the branch red.") : watch.detail;
   const busy = (watch.state === null && !passed) || watch.state === "reverting" || watch.state === "retrying";
   return (
     <section aria-label="Watch" className={cn("flex flex-col gap-1 rounded-xl border px-3.5 py-2.5 text-[13px]", failed && "border-destructive/24 bg-destructive/6")}>
@@ -433,7 +433,7 @@ function WatchPanel({ job, view }: { job: string; view: JobView }) {
         {can.retryRevert === true ? <RetryRevertButton job={job} /> : null}
       </div>
       {detail ? <p className="break-words text-pretty text-muted-foreground">{detail}</p> : null}
-      {failed && watch.retried ? <p className="text-pretty text-xs text-destructive-foreground">The retry failed too. Restore main by hand.</p> : null}
+      {failed && watch.retried ? <p className="text-pretty text-xs text-destructive-foreground">The retry failed too. Restore the branch by hand.</p> : null}
     </section>
   );
 }

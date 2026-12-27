@@ -3,7 +3,7 @@ import type { CommitStatuses } from "./pr-view";
 import { comparedCommitOf, decideWatch, type MainObservation, mainObservationOf, WATCH } from "./watch";
 
 const mergedAt = new Date("2026-11-27T10:00:00Z");
-const merge = { at: mergedAt };
+const merge = { at: mergedAt, branch: "main" };
 const minutes = (n: number) => new Date(mergedAt.getTime() + n * 60_000);
 const MERGE = "a".repeat(40);
 const OLD_MAIN = "b".repeat(40);
@@ -26,7 +26,7 @@ describe("decideWatch", () => {
     expect(comparedCommitOf({ method: "rebase", mainBefore: null })).toBeNull();
 
     const green = observe(MERGE, [["test", "success"], ["main-only", "success"]]);
-    expect(decideWatch(merge, green, null, minutes(5))).toEqual({ kind: "end", state: "green", detail: `Main is green at ${MERGE.slice(0, 7)}: test, main-only.` });
+    expect(decideWatch(merge, green, null, minutes(5))).toEqual({ kind: "end", state: "green", detail: `The checks on main passed at ${MERGE.slice(0, 7)}: test, main-only.` });
 
     const unfinished = { pending: observe(MERGE, [["test", "running"]]), none: observe(MERGE, []) };
     for (const [label, main] of Object.entries(unfinished)) {

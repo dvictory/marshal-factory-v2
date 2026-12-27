@@ -19,8 +19,13 @@ export interface HintTargets {
   shas: string[];
   prNumbers: number[];
   branches: string[];
-  /** A push to the default branch can change every open PR's mergeability. */
-  everyPrJob: boolean;
+  /** A push to a branch can change the mergeability of every open PR into it. */
+  pushedBranch: string | null;
+}
+
+export interface BranchPush {
+  branch: string;
+  sha: string;
 }
 
 export interface Delivery {
@@ -33,8 +38,8 @@ export interface Delivery {
   issue: IssueDelivery | null;
   /** Repos the App can no longer reach: removed from its installation, or the installation deleted or suspended. */
   lostRepos: RepoFullName[];
-  /** The sha a push moved main to. */
-  mainPush: string | null;
+  /** The branch a push moved, and the sha it moved it to. */
+  push: BranchPush | null;
 }
 
 export interface GitHubUser {
@@ -49,7 +54,7 @@ export type IssueDelivery =
   | { kind: "closed"; repo: RepoFullName; number: number; labels: string[]; isPr: boolean; sender: GitHubUser }
   | { kind: "comment"; repo: RepoFullName; number: number; isPr: boolean; commentId: number; body: string; createdAt: string; author: GitHubUser & { association: string } };
 
-const Repository = z.object({ full_name: RepoFullName, default_branch: z.string() });
+const Repository = z.object({ full_name: RepoFullName });
 const Head = z.object({ sha: GitSha });
 const PULL_ACTIONS = ["closed", "reopened", "synchronize", "edited", "ready_for_review", "converted_to_draft"];
 const REVIEW_ACTIONS = ["submitted", "dismissed"];
@@ -127,9 +132,9 @@ function issueOf(event: IssueEvent, payload: Record<string, unknown>, repo: Repo
   return null;
 }
 
-const none: HintTargets = { shas: [], prNumbers: [], branches: [], everyPrJob: false };
+const none: HintTargets = { shas: [], prNumbers: [], branches: [], pushedBranch: null };
 
-function targetsOf(event: Known, payload: Record<string, unknown>, repo: z.infer<typeof Repository>): { targets: HintTargets | null; reviewState: string | null } {
+function targetsOf(event: Known, payload: Record<string, unknown>): { targets: HintTargets | null; reviewState: string | null } {
   switch (event) {
     case "check_run":
     case "check_suite": {
@@ -148,16 +153,19 @@ function targetsOf(event: Known, payload: Record<string, unknown>, repo: z.infer
       return { targets: REVIEW_ACTIONS.includes(p.action) ? { ...none, prNumbers: [p.pull_request.number] } : null, reviewState: p.review.state };
     }
     case "push": {
-      const p = PAYLOADS.push.parse(payload);
-      return { targets: p.ref === `refs/heads/${repo.default_branch}` ? { ...none, everyPrJob: true } : null, reviewState: null };
+      const push = branchPushOf(payload);
+      return { targets: push ? { ...none, pushedBranch: push.branch } : null, reviewState: null };
     }
   }
 }
 
-/** V2 works on main only, whatever branch the repo calls its default. */
-function mainPushOf(payload: Record<string, unknown>): string | null {
+const BRANCH_REF = "refs/heads/";
+const DELETED = /^0+$/;
+
+/** Null for a push to a tag and for a branch's deletion. Which branches matter is the factory's setting, so every branch push is named here. */
+function branchPushOf(payload: Record<string, unknown>): BranchPush | null {
   const p = PAYLOADS.push.parse(payload);
-  return p.ref === "refs/heads/main" ? p.after : null;
+  return p.ref.startsWith(BRANCH_REF) && !DELETED.test(p.after) ? { branch: p.ref.slice(BRANCH_REF.length), sha: p.after } : null;
 }
 
 const isKnown = (event: string): event is Known => Object.hasOwn(PAYLOADS, event);
@@ -178,15 +186,15 @@ export function parseDelivery(headers: Headers, body: Uint8Array, secret: string
   const name = action ? `${header}.${action}` : header;
   const repository = Repository.safeParse(payload.repository);
   try {
-    if (isAccessEvent(header)) return { kind: "ok", delivery: { id, event: header, name, repo: null, reviewState: null, targets: null, issue: null, lostRepos: lostReposOf(header, payload), mainPush: null } };
+    if (isAccessEvent(header)) return { kind: "ok", delivery: { id, event: header, name, repo: null, reviewState: null, targets: null, issue: null, lostRepos: lostReposOf(header, payload), push: null } };
     if (!repository.success || !(isKnown(header) || isIssueEvent(header))) {
-      return { kind: "ok", delivery: { id, event: "other", name, repo: repository.success ? repository.data.full_name : null, reviewState: null, targets: null, issue: null, lostRepos: [], mainPush: null } };
+      return { kind: "ok", delivery: { id, event: "other", name, repo: repository.success ? repository.data.full_name : null, reviewState: null, targets: null, issue: null, lostRepos: [], push: null } };
     }
     const repo = repository.data.full_name;
-    if (isIssueEvent(header)) return { kind: "ok", delivery: { id, event: header, name, repo, reviewState: null, targets: null, issue: issueOf(header, payload, repo), lostRepos: [], mainPush: null } };
-    const { targets, reviewState } = targetsOf(header, payload, repository.data);
-    const mainPush = header === "push" ? mainPushOf(payload) : null;
-    return { kind: "ok", delivery: { id, event: header, name, repo, reviewState, targets, issue: null, lostRepos: [], mainPush } };
+    if (isIssueEvent(header)) return { kind: "ok", delivery: { id, event: header, name, repo, reviewState: null, targets: null, issue: issueOf(header, payload, repo), lostRepos: [], push: null } };
+    const { targets, reviewState } = targetsOf(header, payload);
+    const push = header === "push" ? branchPushOf(payload) : null;
+    return { kind: "ok", delivery: { id, event: header, name, repo, reviewState, targets, issue: null, lostRepos: [], push } };
   } catch (error) {
     if (error instanceof z.ZodError) return { kind: "refused", status: 400 };
     throw error;

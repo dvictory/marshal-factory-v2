@@ -1,4 +1,4 @@
-import { GitHubError, GrantMissing, GraphQLRefused, UnexpectedBody } from "@factory/github";
+import { BaseMoved, GitHubError, GrantMissing, GraphQLRefused, UnexpectedBody } from "@factory/github";
 import { expect, test } from "bun:test";
 import { readFailureOf } from "./read-failure";
 
@@ -16,6 +16,7 @@ test.each([
   ["a 429", new GitHubError(429, "GET", "/repos/a/b/pulls/1", ""), "outage"],
   ["a rate-limit 403", new GitHubError(403, "GET", "/repos/a/b/pulls/1", "API rate limit exceeded"), "outage"],
   ["an HTML page on a 200", new UnexpectedBody("GitHub GET /repos/a/b/pulls/1 returned an unexpected body"), "outage"],
+  ["a merge that lost the race to another", new BaseMoved("Base branch was modified. Review and try the merge again."), "outage"],
   ["a refused connection", coded("ConnectionRefused"), "outage"],
   ["a malformed response", coded("Malformed_HTTP_Response"), "outage"],
   ["EPROTO", coded("EPROTO"), "outage"],

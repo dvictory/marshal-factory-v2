@@ -6,6 +6,7 @@ import { upsertComment } from "./comments";
 import { addLabels, createLabel, type FiledIssue, filedIssues, type IssueComment, issueCommentsSince, type IssueRead, type LabelSpec, type LabelTimeline, labelTimeline, type Paged, readIssue, removeLabel, type RepoRole, repoRole, setIssueState } from "./issues";
 import { type Fetch, GITHUB_API, GitHubError, GitSha, gitHubCall, gitHubGraphQL, RATE_LIMIT_RETRY, type RetryPolicy, repoPath, UnexpectedBody } from "./http";
 import { type GrantCall, type MergeAnswer, type MergePin, mergePull } from "./merge";
+import { mayBeReplaced, withoutReplaced } from "./reruns";
 import { type FindRevert, findRevert, type GraphQLCall, type RevertPull, type RevertTarget, revertPullRequest, revertTarget } from "./revert";
 
 export type PullRead = Pick<PrSnapshot, "number" | "state" | "draft" | "headSha" | "baseRef" | "author" | "mergedSha" | "mergedBy" | "mergeable"> & { changedFiles: number | null; baseBranch: string; title: string };
@@ -29,7 +30,7 @@ export interface PrReader {
   pull(repo: RepoFullName, number: number): Promise<PullRead>;
   /** The open PR whose head is `branch` in the repository itself, or null. */
   openPullOf(repo: RepoFullName, branch: string): Promise<BranchPr | null>;
-  /** One page of each list; `runsTotal` and `statuses.totalCount` say whether there are more. */
+  /** One page of each list, without the runs a newer run of the same workflow replaced; `runsTotal` and `statuses.totalCount` say whether there are more. */
   checks(repo: RepoFullName, sha: string): Promise<Readable<{ runs: CheckRunFact[]; runsTotal: number; statuses: CommitStatuses }>>;
   /** The branch's required checks from its rulesets and its classic protection; `partial` when GitHub refuses one read, `unreadable` when it refuses both. */
   requiredChecks(repo: RepoFullName, branch: string): Promise<RequiredChecks>;
@@ -88,7 +89,8 @@ const Pull = z.object({
   changed_files: z.number().int().nonnegative().nullish(),
 });
 const Listed = z.array(z.object({ number: z.number().int().positive(), html_url: z.string(), head: z.object({ sha: z.string() }), user: z.object({ login: z.string() }) }));
-const CheckRuns = z.object({ total_count: z.number(), check_runs: z.array(z.object({ id: z.number(), name: z.string(), status: z.string(), conclusion: z.string().nullable() })) });
+const CheckRuns = z.object({ total_count: z.number(), check_runs: z.array(z.object({ id: z.number(), name: z.string(), status: z.string(), conclusion: z.string().nullable(), check_suite: z.object({ id: z.number() }).nullish() })) });
+const WorkflowRuns = z.object({ workflow_runs: z.array(z.object({ check_suite_id: z.number().nullish().transform((id) => id ?? null), workflow_id: z.number(), event: z.string(), head_branch: z.string().nullable() })) });
 const Statuses = z.object({ total_count: z.number(), statuses: z.array(z.object({ context: z.string(), state: z.string() })) });
 /** GitHub shows classic protection's required checks to any reader of the branch; the protection endpoints need Administration read. */
 const Branch = z.object({
@@ -144,6 +146,8 @@ const PAGE = 100;
 const LOG_TIMEOUT_MS = 8_000;
 /** A name the snapshot requires non-empty; one that was only NUL or lone surrogates reads as a placeholder. */
 const label = (text: string) => clipText(text, SNAPSHOT_LIMITS.name) || "(unnamed)";
+
+const refused = (error: unknown): error is Error => error instanceof GrantMissing || (error instanceof GitHubError && (error.status === 403 || error.status === 404) && !error.waitExceeded);
 
 /** Builds its own App on a counting fetch, so `reads()` covers every call the reader causes. */
 export function prReader(credentials: AppCredentials, fetchFn: Fetch = fetch, retry: RetryPolicy = RATE_LIMIT_RETRY): PrReader {
@@ -205,6 +209,16 @@ export function prReader(credentials: AppCredentials, fetchFn: Fetch = fetch, re
     }
   };
 
+  /** None when GitHub refuses the list, so every reported run then counts. */
+  const workflowRunsAt = async (repo: RepoFullName, sha: string) => {
+    try {
+      return (await get(repo, "logs", `/actions/runs?head_sha=${sha}&per_page=${PAGE}`, WorkflowRuns)).workflow_runs;
+    } catch (error) {
+      if (refused(error)) return [];
+      throw error;
+    }
+  };
+
   return {
     async pull(repo, number) {
       const pull = await get(repo, "prRead", `/pulls/${number}`, Pull);
@@ -234,8 +248,10 @@ export function prReader(credentials: AppCredentials, fetchFn: Fetch = fetch, re
           get(repo, "checksRead", `/commits/${sha}/check-runs?filter=latest&per_page=${PAGE}`, CheckRuns),
           get(repo, "checksRead", `/commits/${sha}/status?per_page=${PAGE}`, Statuses),
         ]);
-        const checkRuns = runs.check_runs.map((r) => ({ ...r, name: label(r.name) }));
-        return { runs: checkRuns, runsTotal: runs.total_count, statuses: { totalCount: statuses.total_count, statuses: statuses.statuses.map((st) => ({ ...st, context: label(st.context) })) } };
+        const listed = runs.check_runs.map(({ check_suite, ...r }) => ({ ...r, name: label(r.name), suite: check_suite?.id ?? null }));
+        const counted = mayBeReplaced(listed) ? withoutReplaced(listed, await workflowRunsAt(repo, sha)) : listed;
+        const checkRuns = counted.map(({ suite: _, ...r }) => r);
+        return { runs: checkRuns, runsTotal: runs.total_count - (listed.length - counted.length), statuses: { totalCount: statuses.total_count, statuses: statuses.statuses.map((st) => ({ ...st, context: label(st.context) })) } };
       }),
     async requiredChecks(repo, branch) {
       const path = encodeURIComponent(branch);
@@ -253,7 +269,6 @@ export function prReader(credentials: AppCredentials, fetchFn: Fetch = fetch, re
         const required = isProtected ? protection?.required_status_checks : null;
         return required ? [...required.contexts, ...required.checks.map((c) => c.context)] : [];
       };
-      const refused = (error: unknown): error is Error => error instanceof GrantMissing || (error instanceof GitHubError && (error.status === 403 || error.status === 404) && !error.waitExceeded);
       const reads = await Promise.allSettled([rulesets(), classic()]);
       // An outage on either read throws, so a refusal on the other never hides it and nothing unreadable is recorded for the head.
       for (const read of reads) if (read.status === "rejected" && !refused(read.reason)) throw read.reason;

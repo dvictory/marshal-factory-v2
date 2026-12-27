@@ -69,7 +69,7 @@ function Composer() {
       <div role="dialog">
         <button type="button">Close</button>
       </div>
-      <NewJobForm submissionId={crypto.randomUUID()} login="octocat" repos={[{ fullName: "acme/web", preset: { harness: "claude", model: null } }]} connected={{ claude: "api_key", codex: "api_key" }} preset={{ harness: "claude", model: null }} />
+      <NewJobForm submissionId={crypto.randomUUID()} login="octocat" repos={[{ fullName: "acme/web", preset: { harness: "claude", model: null } }]} connected={["claude", "codex"]} preset={{ harness: "claude", model: null }} />
     </BoardProvider>
   );
 }
@@ -244,7 +244,7 @@ test("typing hides the starting points without removing them, so the centered co
 });
 
 test("an owner gets a Connect link naming the harnesses that are not connected; everyone sees them marked and without models", async () => {
-  const props = { submissionId: crypto.randomUUID(), login: "octocat", repos: [{ fullName: "acme/web", preset: { harness: "claude" as const, model: null } }], connected: { claude: "api_key" as const }, preset: { harness: "claude" as const, model: null } };
+  const props = { submissionId: crypto.randomUUID(), login: "octocat", repos: [{ fullName: "acme/web", preset: { harness: "claude" as const, model: null } }], connected: ["claude" as const], preset: { harness: "claude" as const, model: null } };
   const { rerender } = render(
     <BoardProvider initial={[]} readAt={0}>
       <NewJobForm {...props} configure />

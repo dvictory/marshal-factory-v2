@@ -10,9 +10,13 @@ import { BUILD_LEASE, type BuildLease, buildUnderLease, type LeasedBuildStore, t
 export const FACTORY_DIR = "/opt/factory";
 export const BASE_SCRIPT_PATH = `${FACTORY_DIR}/base.sh`;
 
+/** Where `docker pull` goes for an image on Docker Hub: the registry, its tokens and its layers. */
+export const DOCKER_HUB_HOSTS = ["registry-1.docker.io", "auth.docker.io", "production.cloudfront.docker.com"] as const;
+
+/** A builder runs a repo's setup too, which may pull images. */
 export const BUILDER_EGRESS: NetworkPolicy = {
   type: "allow-list",
-  hosts: ["registry.npmjs.org", "github.com", "codeload.github.com", "objects.githubusercontent.com", "deb.debian.org", "downloads.cursor.com", "storage.googleapis.com"],
+  hosts: ["registry.npmjs.org", "github.com", "codeload.github.com", "objects.githubusercontent.com", "deb.debian.org", "downloads.cursor.com", "storage.googleapis.com", "download.docker.com", ...DOCKER_HUB_HOSTS],
 };
 
 const INSTALL_TIMEOUT_MS = 20 * 60_000;
@@ -42,6 +46,8 @@ export const ToolVersions = z.strictObject({
   chromeHeadlessShell: z.string().min(1),
   agentBrowser: z.string().min(1),
   pstack: z.string().min(1),
+  /** Null in a container, which cannot run Docker. */
+  docker: z.string().min(1).nullable(),
   runnerUid: z.number().int().positive(),
 });
 export type ToolVersions = z.infer<typeof ToolVersions>;
@@ -79,7 +85,7 @@ const stderrLog: Log = (msg, fields = {}) => console.error(JSON.stringify({ leve
 export interface BuildBaseSnapshotDeps {
   sandboxes: SandboxClient;
   store: BaseSnapshotStore;
-  /** Render restores a snapshot only inside the group it was captured in, so this is where job sandboxes will run. */
+  /** A snapshot restores only inside the group it was captured in, so this is where job sandboxes will run. */
   groupId: SandboxGroupId;
   owner: string;
   provision?: Provision;

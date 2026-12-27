@@ -1,4 +1,4 @@
-import { type ConnectedSource, localWorkflowsRequested } from "@factory/core";
+import { type ConnectedSource, localFactoryRequested } from "@factory/core";
 import { z } from "zod";
 
 export interface ProvedIdentity {
@@ -99,12 +99,12 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /**
  * The verify harness serves a fake identity provider on a loopback port, under the real host as the first path segment.
- * FACTORY_LOCAL_IDENTITY_URL reaches it only off Render, with local workflows requested, and at a loopback address, so a stray
+ * FACTORY_LOCAL_IDENTITY_URL reaches it only off production, with a local factory requested, and at a loopback address, so a stray
  * value on a deploy leaves every link on the real provider.
  */
 export function endpointsAt(env: Record<string, string | undefined>): (url: string) => URL {
   const local = env.FACTORY_LOCAL_IDENTITY_URL;
-  if (!local || !localWorkflowsRequested(env) || !LOOPBACK.has(new URL(local).hostname)) return (url) => new URL(url);
+  if (!local || !localFactoryRequested(env) || !LOOPBACK.has(new URL(local).hostname)) return (url) => new URL(url);
   return (url) => {
     const real = new URL(url);
     return new URL(`/${real.host}${real.pathname}${real.search}`, local);

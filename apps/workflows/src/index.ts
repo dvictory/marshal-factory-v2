@@ -1,7 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { RETRY, TASK_TIMEOUT_SECONDS, TurnId } from "@factory/core";
-import { beginTaskAttempt, revivePr, reviveTurn } from "@factory/db";
-import { task } from "@renderinc/sdk/workflows";
+import { RETRY, TASK_TIMEOUT_SECONDS, taskAttempt, TurnId } from "@factory/core";
+import { revivePr, reviveTurn } from "@factory/db";
 import { z } from "zod";
 import { runBuildBaseSnapshot } from "./base-snapshot";
 import { auditTurn } from "./ops/audit";
@@ -37,115 +35,124 @@ import { PollSourcesInput, pollSources } from "./sources/poll-sources";
 import { BuildWarmSnapshotInput, buildWarmSnapshot } from "./warm/build-warm-snapshot";
 import { noCrash, parseSelfKill, selfKillAt } from "./turn/crash";
 import { runTurn } from "./turn/run-turn";
+import { sandboxChores } from "./chores";
+import { taskRegistry } from "./queue/registry";
+import { serve } from "./queue/serve";
 
-task({ name: "ping", plan: "starter" }, () => ({ ok: true, runtime: `bun ${Bun.version}` }));
+const { task, tasks } = taskRegistry();
 
-task({ name: "buildBaseSnapshot", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.buildBaseSnapshot, retry: RETRY.buildBaseSnapshot }, (ctx) => runBuildBaseSnapshot(ctx.metadata.taskRunId ?? `local:${randomUUID()}`));
+task({ name: "ping" }, () => ({ ok: true, runtime: `bun ${Bun.version}` }));
+
+task({ name: "buildBaseSnapshot", timeoutSeconds: TASK_TIMEOUT_SECONDS.buildBaseSnapshot, retry: RETRY.buildBaseSnapshot }, (ctx) => runBuildBaseSnapshot(ctx.runId));
 
 const RunOps = z.strictObject({ crashAt: z.string(), workspace: z.literal("scratch") }).partial().optional();
 
-task({ name: "runTurn", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.runTurn, retry: RETRY.runTurn }, (ctx, turnId: string, ops?: unknown) => {
+task({ name: "runTurn", timeoutSeconds: TASK_TIMEOUT_SECONDS.runTurn, retry: RETRY.runTurn }, (ctx, turnId: string, ops?: unknown) => {
   const { crashAt, workspace } = RunOps.parse(ops) ?? {};
   const options = { crash: crashAt ? selfKillAt(parseSelfKill(crashAt)) : noCrash, ...(workspace ? { workspace } : {}) };
-  return withTurnDeps(options, async (deps) => runTurn(deps, TurnId.parse(turnId), await beginTaskAttempt(deps.db, "runTurn", ctx.metadata.taskRunId)));
+  return withTurnDeps(options, async (deps) => runTurn(deps, TurnId.parse(turnId), taskAttempt("runTurn", ctx.runId, ctx.attempt)));
 });
 
-task({ name: "reviveTurn", plan: "starter" }, (_ctx, turnId: string) => withTurnDeps({ crash: noCrash }, (deps) => reviveTurn(deps.db, deps.tasks, TurnId.parse(turnId))));
+task({ name: "reviveTurn" }, (_ctx, turnId: string) => withTurnDeps({ crash: noCrash }, (deps) => reviveTurn(deps.db, deps.tasks, TurnId.parse(turnId))));
 
-task({ name: "revivePr", plan: "starter" }, (_ctx, turnId: string) => withTurnDeps({ crash: noCrash }, (deps) => revivePr(deps.db, deps.tasks, TurnId.parse(turnId))));
+task({ name: "revivePr" }, (_ctx, turnId: string) => withTurnDeps({ crash: noCrash }, (deps) => revivePr(deps.db, deps.tasks, TurnId.parse(turnId))));
 
-task({ name: "openPr", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.openPr, retry: RETRY.openPr }, (ctx, input: unknown) =>
-  withPrDeps(async (deps) => openPr(deps, OpenPrInput.parse(input), await beginTaskAttempt(deps.db, "openPr", ctx.metadata.taskRunId))),
+task({ name: "openPr", timeoutSeconds: TASK_TIMEOUT_SECONDS.openPr, retry: RETRY.openPr }, (ctx, input: unknown) =>
+  withPrDeps(async (deps) => openPr(deps, OpenPrInput.parse(input), taskAttempt("openPr", ctx.runId, ctx.attempt))),
 );
 
-task({ name: "advanceJob", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.advanceJob, retry: RETRY.advanceJob }, (ctx, input: unknown) => {
+task({ name: "advanceJob", timeoutSeconds: TASK_TIMEOUT_SECONDS.advanceJob, retry: RETRY.advanceJob }, (ctx, input: unknown) => {
   const parsed = AdvanceInput.parse(input);
-  return withJobDeps(ctx.metadata.taskRunId ?? `local:${randomUUID()}`, parsed.ops?.crashAt ? jobCrashAt(parsed.ops.crashAt) : noJobCrash, (deps) => advanceJob(deps, parsed));
+  return withJobDeps(ctx.runId, parsed.ops?.crashAt ? jobCrashAt(parsed.ops.crashAt) : noJobCrash, (deps) => advanceJob(deps, parsed));
 });
 
 const CommandOps = z.strictObject({ crashAt: z.string() }).partial().optional();
 
-task({ name: "runCommand", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.runCommand, retry: RETRY.runCommand }, (_ctx, input: unknown, ops?: unknown) => {
+task({ name: "runCommand", timeoutSeconds: TASK_TIMEOUT_SECONDS.runCommand, retry: RETRY.runCommand }, (_ctx, input: unknown, ops?: unknown) => {
   const { crashAt } = CommandOps.parse(ops) ?? {};
   return withCommandDeps(crashAt ? commandKillAt(parseCommandKill(crashAt)) : noCommandCrash, (deps) => runCommand(deps, RunCommandInput.parse(input)));
 });
 
-task({ name: "runChecks", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.runChecks, retry: RETRY.runChecks }, (ctx, input: unknown) =>
-  withChecksDeps(() => {}, async (deps) => runChecks(deps, RunChecksInput.parse(input), await beginTaskAttempt(deps.db, "runChecks", ctx.metadata.taskRunId))),
+task({ name: "runChecks", timeoutSeconds: TASK_TIMEOUT_SECONDS.runChecks, retry: RETRY.runChecks }, (ctx, input: unknown) =>
+  withChecksDeps(() => {}, async (deps) => runChecks(deps, RunChecksInput.parse(input), taskAttempt("runChecks", ctx.runId, ctx.attempt))),
 );
 
-task({ name: "reconcile", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.reconcile, retry: RETRY.reconcile }, (_ctx, input: unknown) =>
+task({ name: "reconcile", timeoutSeconds: TASK_TIMEOUT_SECONDS.reconcile, retry: RETRY.reconcile }, (_ctx, input: unknown) =>
   withReconcileDeps((deps) => reconcile(deps, ReconcileInput.parse(input))),
 );
 
-task({ name: "slackSync", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.slackSync, retry: RETRY.slackSync }, (ctx, input: unknown) =>
-  withSlackSyncDeps(ctx.metadata.taskRunId ?? `local:${randomUUID()}`, (deps) => slackSync(deps, SlackSyncInput.parse(input))),
+task({ name: "slackSync", timeoutSeconds: TASK_TIMEOUT_SECONDS.slackSync, retry: RETRY.slackSync }, (ctx, input: unknown) =>
+  withSlackSyncDeps(ctx.runId, (deps) => slackSync(deps, SlackSyncInput.parse(input))),
 );
 
-task({ name: "ingestSource", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.ingestSource, retry: RETRY.ingestSource }, (_ctx, input: unknown) =>
+task({ name: "ingestSource", timeoutSeconds: TASK_TIMEOUT_SECONDS.ingestSource, retry: RETRY.ingestSource }, (_ctx, input: unknown) =>
   withIngestDeps((deps) => ingestSource(deps, IngestSourceInput.parse(input))),
 );
 
-task({ name: "pollSources", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.pollSources, retry: RETRY.pollSources }, (_ctx, input: unknown) =>
+task({ name: "pollSources", timeoutSeconds: TASK_TIMEOUT_SECONDS.pollSources, retry: RETRY.pollSources }, (_ctx, input: unknown) =>
   withIngestDeps((deps) => pollSources(deps, PollSourcesInput.parse(input))),
 );
 
-task({ name: "retention", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.retention, retry: RETRY.retention }, (_ctx, input: unknown) =>
+task({ name: "retention", timeoutSeconds: TASK_TIMEOUT_SECONDS.retention, retry: RETRY.retention }, (_ctx, input: unknown) =>
   withRetentionDeps((deps) => retention(deps, RetentionInput.parse(input))),
 );
 
-task({ name: "smokeTurn", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeTurn(deps.db, deps.tasks, SmokeInput.parse(input), deps.maxRunning)));
+task({ name: "smokeTurn" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeTurn(deps.db, deps.tasks, SmokeInput.parse(input), deps.maxRunning)));
 
-task({ name: "smokeFollowUp", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeFollowUp(deps.db, deps.tasks, FollowUpInput.parse(input), deps.maxRunning)));
+task({ name: "smokeFollowUp" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeFollowUp(deps.db, deps.tasks, FollowUpInput.parse(input), deps.maxRunning)));
 
-task({ name: "auditTurn", plan: "starter", timeoutSeconds: 600 }, (_ctx, turnId: string, opts?: unknown) =>
+task({ name: "auditTurn", timeoutSeconds: 600 }, (_ctx, turnId: string, opts?: unknown) =>
   withTurnDeps({ crash: noCrash }, (deps) => auditTurn(deps, TurnId.parse(turnId), z.strictObject({ terminate: z.boolean() }).partial().parse(opts ?? {}))),
 );
 
-task({ name: "controlTurn", plan: "starter", timeoutSeconds: 900 }, (ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => controlTurn(deps, controlRequest(ctx, input))));
+task({ name: "controlTurn", timeoutSeconds: 900 }, (ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => controlTurn(deps, controlRequest(ctx, input))));
 
-task({ name: "jobState", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => jobState(deps.db, JobStateInput.parse(input), deps.maxRunning)));
+task({ name: "jobState" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => jobState(deps.db, JobStateInput.parse(input), deps.maxRunning)));
 
-task({ name: "smokeAnswer", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeAnswer(deps.db, deps.tasks, AnswerInput.parse(input))));
+task({ name: "smokeAnswer" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeAnswer(deps.db, deps.tasks, AnswerInput.parse(input))));
 
-task({ name: "smokeControl", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeControl(deps.db, deps.tasks, ControlOpsInput.parse(input))));
+task({ name: "smokeControl" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeControl(deps.db, deps.tasks, ControlOpsInput.parse(input))));
 
-task({ name: "observePr", plan: "starter" }, (_ctx, input: unknown) => withGitHubApp((app) => observePrOps(app, ObservePrInput.parse(input))));
+task({ name: "observePr" }, (_ctx, input: unknown) => withGitHubApp((app) => observePrOps(app, ObservePrInput.parse(input))));
 
-task({ name: "spikeRevert", plan: "starter", timeoutSeconds: 300 }, (_ctx, input: unknown) => withGitHubApp((app) => spikeRevert(app, SpikeRevertInput.parse(input))));
+task({ name: "spikeRevert", timeoutSeconds: 300 }, (_ctx, input: unknown) => withGitHubApp((app) => spikeRevert(app, SpikeRevertInput.parse(input))));
 
-task({ name: "smokeRetry", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeRetry(deps.db, deps.tasks, SmokeRetryInput.parse(input))));
+task({ name: "smokeRetry" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeRetry(deps.db, deps.tasks, SmokeRetryInput.parse(input))));
 
-task({ name: "smokeInbox", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeInbox(deps.db, SmokeInboxInput.parse(input))));
+task({ name: "smokeInbox" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeInbox(deps.db, SmokeInboxInput.parse(input))));
 
-task({ name: "smokeTakeover", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeTakeover(deps.db, deps.tasks, SmokeTakeoverInput.parse(input))));
+task({ name: "smokeTakeover" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeTakeover(deps.db, deps.tasks, SmokeTakeoverInput.parse(input))));
 
-task({ name: "smokeCommand", plan: "starter" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeCommand(deps.db, deps.tasks, SmokeCommandInput.parse(input))));
+task({ name: "smokeCommand" }, (_ctx, input: unknown) => withTurnDeps({ crash: noCrash }, (deps) => smokeCommand(deps.db, deps.tasks, SmokeCommandInput.parse(input))));
 
-task({ name: "spikeClose", plan: "starter", timeoutSeconds: 300 }, (_ctx, input: unknown) => withGitHubApp((app) => spikeClose(app, SpikeCloseInput.parse(input))));
+task({ name: "spikeClose", timeoutSeconds: 300 }, (_ctx, input: unknown) => withGitHubApp((app) => spikeClose(app, SpikeCloseInput.parse(input))));
 
-task({ name: "spikeLens", plan: "starter", timeoutSeconds: 2_700 }, (_ctx, input: unknown) => withSpikeLensDeps((deps) => spikeLens(deps, SpikeLensInput.parse(input))));
+task({ name: "spikeLens", timeoutSeconds: 2_700 }, (_ctx, input: unknown) => withSpikeLensDeps((deps) => spikeLens(deps, SpikeLensInput.parse(input))));
 
-task({ name: "configureWebhook", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.configureWebhook, retry: RETRY.configureWebhook }, (_ctx, input?: unknown) =>
+task({ name: "configureWebhook", timeoutSeconds: TASK_TIMEOUT_SECONDS.configureWebhook, retry: RETRY.configureWebhook }, (_ctx, input?: unknown) =>
   withConfigureWebhookDeps((deps) => configureWebhook(deps, ConfigureWebhookInput.parse(input ?? {}))),
 );
 
-task({ name: "connectLinear", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.connectLinear, retry: RETRY.connectLinear }, (ctx, input: unknown) =>
-  withConnectLinearDeps(async (deps) => connectLinear(deps, ConnectLinearInput.parse(input), await beginTaskAttempt(deps.db, "connectLinear", ctx.metadata.taskRunId))),
+task({ name: "connectLinear", timeoutSeconds: TASK_TIMEOUT_SECONDS.connectLinear, retry: RETRY.connectLinear }, (ctx, input: unknown) =>
+  withConnectLinearDeps(async (deps) => connectLinear(deps, ConnectLinearInput.parse(input), taskAttempt("connectLinear", ctx.runId, ctx.attempt))),
 );
 
-task({ name: "connectSlack", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.connectSlack, retry: RETRY.connectSlack }, (ctx, input: unknown) =>
-  withConnectSlackDeps(async (deps) => connectSlack(deps, ConnectSlackInput.parse(input), await beginTaskAttempt(deps.db, "connectSlack", ctx.metadata.taskRunId))),
+task({ name: "connectSlack", timeoutSeconds: TASK_TIMEOUT_SECONDS.connectSlack, retry: RETRY.connectSlack }, (ctx, input: unknown) =>
+  withConnectSlackDeps(async (deps) => connectSlack(deps, ConnectSlackInput.parse(input), taskAttempt("connectSlack", ctx.runId, ctx.attempt))),
 );
 
-task({ name: "connectLogin", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.connectLogin, retry: RETRY.connectLogin }, (_ctx, input: unknown) =>
+task({ name: "connectLogin", timeoutSeconds: TASK_TIMEOUT_SECONDS.connectLogin, retry: RETRY.connectLogin }, (_ctx, input: unknown) =>
   withLoginDeps((deps) => connectLogin(deps, ConnectLoginInput.parse(input))),
 );
 
-task({ name: "syncRepo", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.syncRepo, retry: RETRY.syncRepo }, (_ctx, input: unknown) =>
+task({ name: "syncRepo", timeoutSeconds: TASK_TIMEOUT_SECONDS.syncRepo, retry: RETRY.syncRepo }, (_ctx, input: unknown) =>
   withSyncRepoDeps((deps) => syncRepo(deps, SyncRepoInput.parse(input))),
 );
 
-task({ name: "buildWarmSnapshot", plan: "starter", timeoutSeconds: TASK_TIMEOUT_SECONDS.buildWarmSnapshot, retry: RETRY.buildWarmSnapshot }, (ctx, input: unknown) =>
-  withWarmBuildDeps(ctx.metadata.taskRunId ?? `local:${randomUUID()}`, (deps) => buildWarmSnapshot(deps, BuildWarmSnapshotInput.parse(input))),
+task({ name: "buildWarmSnapshot", timeoutSeconds: TASK_TIMEOUT_SECONDS.buildWarmSnapshot, retry: RETRY.buildWarmSnapshot }, (ctx, input: unknown) =>
+  withWarmBuildDeps(ctx.runId, (deps) => buildWarmSnapshot(deps, BuildWarmSnapshotInput.parse(input))),
 );
+
+if (import.meta.main) await serve({ entry: import.meta.url, tasks, everyMinute: sandboxChores });
+
+export { tasks };

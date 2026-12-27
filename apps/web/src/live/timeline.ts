@@ -853,8 +853,11 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
       if (!supersededHead(view.checkHeads, sha)) view.checks = { sha, at, running: false, checks, error };
       return add({ key, at, kind: "checks", sha, checks, error });
     }
-    case "sandbox.reserved":
-      return event.payload.recipe_hash ? add({ key, at, kind: "notice", turn: null, level: "info", text: `Pinned the repository's recipe ${event.payload.recipe_hash.slice(0, 12)} for this attempt.` }) : undefined;
+    case "sandbox.reserved": {
+      const { recipe_hash: recipe, base_branch: branch } = event.payload;
+      const pinned = [...(recipe ? [`Pinned the repository's recipe ${recipe.slice(0, 12)} for this attempt.`] : []), ...(branch ? [`This attempt works from ${branch}.`] : [])];
+      return pinned.length > 0 ? add({ key, at, kind: "notice", turn: null, level: "info", text: pinned.join(" ") }) : undefined;
+    }
     case "attention.dismissed":
     case "delivery.recorded":
     case "member.invited":
@@ -873,7 +876,7 @@ function applyEvent(view: JobView, feed: FeedEvent, add: Add, update: Update): v
     case "source.saved":
       return;
     case "base.refreshed":
-      return add({ key, at, kind: "notice", turn: event.payload.turn_id, level: "info", text: `Fetched main at ${event.payload.base_sha.slice(0, 7)} so the agent can merge it.` });
+      return add({ key, at, kind: "notice", turn: event.payload.turn_id, level: "info", text: `Fetched the base branch at ${event.payload.base_sha.slice(0, 7)} so the agent can merge it.` });
     case "prompt.sent":
       if (event.payload.source !== "steer" || !turn) return;
       for (const [id, received] of Object.entries(view.received)) {

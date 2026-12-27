@@ -16,16 +16,18 @@ const perMTok = (input: number, output: number, cacheRead = input / 10): NanoUsd
 
 const MILLION = 1_000_000;
 
-/** Anthropic's list prices in USD per million tokens and context windows, as of 2026-11-03 (claude-api skill). */
+/** Anthropic's list prices in USD per million tokens and context windows, as of 2026-12-25 (claude-api skill). */
 export const ALLOWED_LLM_PRICES = {
   "claude-fable-5-2": { contextTokens: MILLION, standard: perMTok(8, 40, 0.2) },
   "claude-fable-5-1": { contextTokens: MILLION, standard: perMTok(10, 50, 0.25) },
   "claude-fable-5": { contextTokens: MILLION, standard: perMTok(10, 50, 1) },
+  "claude-opus-5-6": { contextTokens: MILLION, standard: perMTok(4, 20, 0.2) },
   "claude-opus-5-5": { contextTokens: MILLION, standard: perMTok(4, 20, 0.2) },
   "claude-opus-5": { contextTokens: MILLION, standard: perMTok(5, 25) },
   "claude-opus-4-8": { contextTokens: MILLION, standard: perMTok(5, 25) },
   "claude-opus-4-7": { contextTokens: MILLION, standard: perMTok(5, 25) },
   "claude-opus-4-6": { contextTokens: MILLION, standard: perMTok(5, 25) },
+  "claude-sonnet-5-6": { contextTokens: MILLION, standard: perMTok(2, 10, 0.1) },
   "claude-sonnet-5-5": { contextTokens: MILLION, standard: perMTok(2, 10, 0.1) },
   "claude-sonnet-5": { contextTokens: MILLION, standard: perMTok(2, 10) },
   "claude-sonnet-4-6": { contextTokens: MILLION, standard: perMTok(3, 15) },

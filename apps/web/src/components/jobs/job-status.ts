@@ -29,7 +29,7 @@ const ATTENTION_STATUS: Readonly<Record<Attention["kind"], Entry>> = {
   stopping: { label: "Stopping", tone: "secondary", busy: true },
   merging: { label: "Merging", tone: "secondary", busy: true },
   reverting: { label: "Reverting", tone: "secondary", busy: true },
-  watching: { label: "Watching main", tone: "secondary" },
+  watching: { label: "Watching merge", tone: "secondary" },
   red_preexisting: { label: "Main was red", tone: "secondary" },
 };
 

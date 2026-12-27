@@ -7,9 +7,9 @@ require_run
 for name in web workflows; do
   pidfile="$RUN_DIR/$name.pid"
   if alive "$pidfile"; then
-    kill -TERM -- "-$(cat "$pidfile")" 2>/dev/null || kill -TERM "$(cat "$pidfile")"
+    kill -s TERM -- "-$(cat "$pidfile")" 2>/dev/null || kill -TERM "$(cat "$pidfile")"
     for _ in 1 2 3 4 5; do alive "$pidfile" || break; sleep 1; done
-    alive "$pidfile" && kill -KILL -- "-$(cat "$pidfile")" 2>/dev/null
+    alive "$pidfile" && kill -s KILL -- "-$(cat "$pidfile")" 2>/dev/null
     echo "verify: stopped $name"
   fi
   rm -f "$pidfile"

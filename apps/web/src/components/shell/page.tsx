@@ -1,7 +1,6 @@
 import { ChevronRightIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { RenderCredit } from "@/components/brand/render-credit";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
 import { LiveStatus } from "./live-status";
@@ -87,9 +86,6 @@ export function Page({ title, crumb, parent, actions, trail, summary, width = "3
             <Kbd>[</Kbd>
             sidebar
           </span>
-          <RenderCredit className="shrink-0">
-            <span className="hidden sm:inline">Runs on </span>Render
-          </RenderCredit>
         </span>
       </footer>
     </>

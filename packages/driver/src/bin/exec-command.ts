@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { constants } from "node:os";
+import { stopContainers } from "./containers";
 import { stopMarked } from "./processes";
 import type { AgentUser } from "./shell";
 
@@ -14,6 +15,7 @@ const SETTLE_MS = 1_000;
 
 /** Root reads another uid's /proc/<pid>/environ only with CAP_SYS_PTRACE, which the container drops. */
 function becomeAgentAndStop(id: CommandId, user: AgentUser | null, settleMs: number): Promise<boolean> {
+  stopContainers();
   if (user && process.getuid?.() === 0) {
     process.setgroups?.([]);
     process.setgid?.(user.gid);

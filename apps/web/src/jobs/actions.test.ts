@@ -1,5 +1,5 @@
 import { actorOf, DEFAULT_SETTINGS, jobPath, MESSAGE_TEXT_MAX, principalOf, RepoFullName, type RunStatus, type TaskStarter } from "@factory/core";
-import { changeSettings, claimJob, createDatabase, readStream, type Database, saveConnection, schema, sealingKeysFrom, seedRepo } from "@factory/db";
+import { changeSettings, claimJob, createDatabase, deleteConnection, readStream, type Database, saveConnection, schema, sealingKeysFrom, seedRepo } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { describeDb, freshDatabase, NO_LIMIT, started, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
@@ -10,6 +10,7 @@ import * as services from "../services";
 
 const keys = sealingKeysFrom({ FACTORY_ENCRYPTION_KEY: randomBytes(32).toString("base64") });
 let database: Database | undefined;
+let serverKey: string | null = "sk-ant-server";
 
 const idle: TaskStarter = { start: async () => ({ runId: "trn-1" }), status: async (): Promise<RunStatus> => "running", cancel: async () => "canceled" as const };
 
@@ -21,11 +22,13 @@ mock.module("../services", () => ({
     return database;
   },
   tasks: async () => idle,
+  serverKey: () => serverKey,
 }));
 
 const demo = RepoFullName.parse("ski043/marshal-factory-demo");
 
 const { controlJob, createJob } = await import("./actions");
+const { connectedHarnesses } = await import("./start-job");
 
 const jobForm = (harness: string, model = "", repo: string = demo) => {
   const form = new FormData();
@@ -93,7 +96,7 @@ describeDb("the New job form's createJob action", () => {
   test("createJob refuses a model the harness does not list, and a harness with no connection", async () => {
     await saveConnection(database!.db, keys, "codex", { method: "api_key", apiKey: "sk-test-p4-5-000000000000" }, actorOf("owner1"));
     expect(await outcomeOf(createJob({ error: null }, jobForm("codex", "grok-4.6")))).toEqual({ state: { error: "That harness does not offer this model. Pick one from the list." } });
-    expect(await outcomeOf(createJob({ error: null }, jobForm("grok")))).toEqual({ state: { error: "Grok Build is not connected. Connect it on the Connect page first." } });
+    expect(await outcomeOf(createJob({ error: null }, jobForm("grok")))).toEqual({ state: { error: "Grok Build is not connected. Connect it under Settings, Harnesses first." } });
     expect(await outcomeOf(createJob({ error: null }, jobForm("gemini")))).toEqual({ state: { error: "Pick a harness." } });
     expect(await jobs(), "nothing was claimed").toEqual([]);
 
@@ -103,6 +106,22 @@ describeDb("the New job form's createJob action", () => {
       { harness: "claude", model: null },
       { harness: "codex", model: "gpt-6.2-sol" },
     ]);
+  });
+
+  test("without a server key, createJob takes a Claude job only once Claude is connected", async () => {
+    await deleteConnection(database!.db, "claude");
+    serverKey = null;
+    try {
+      expect(await outcomeOf(createJob({ error: null }, jobForm("claude")))).toEqual({ state: { error: "Claude Code is not connected. Connect it under Settings, Harnesses first." } });
+      expect(await connectedHarnesses(database!.db)).not.toContain("claude");
+      expect(await jobs(), "nothing was claimed").toEqual([]);
+      await saveConnection(database!.db, keys, "claude", { method: "api_key", apiKey: "sk-ant-api03-test-000000000000" }, actorOf("owner1"));
+      expect(await connectedHarnesses(database!.db)).toContain("claude");
+      expect(await outcomeOf(createJob({ error: null }, jobForm("claude")))).toMatchObject({ redirect: expect.stringMatching(/^\/jobs\//) });
+    } finally {
+      serverKey = "sk-ant-server";
+      await deleteConnection(database!.db, "claude");
+    }
   });
 
   test("a form that names no harness files the job on the workspace default harness and model", async () => {

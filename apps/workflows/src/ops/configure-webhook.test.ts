@@ -22,17 +22,17 @@ describeDb("configureWebhook", () => {
 
   test("seals a new secret, points the App's hook at the factory with it, and reports the URL GitHub stored", async () => {
     const github = new FakeGitHub();
-    const deps = { db: pg.db, keys, publicUrl: "https://factory-web.onrender.com/ignored/path", fetch: github.fetch };
+    const deps = { db: pg.db, keys, webhookOrigin: "https://factory.example/ignored/path", fetch: github.fetch };
     await expect(configureWebhook(deps)).rejects.toThrow(/no GitHub App/);
     expect(github.writes(), "nothing reaches GitHub without an App").toEqual([]);
 
     await saveGitHubApp(pg.db, keys, { appId: Number(github.appId), slug: github.slug, htmlUrl: "https://github.com/apps/x", ownerLogin: "ski043", clientId: "Iv1.x" }, { clientSecret: "c", webhookSecret: null, privateKey: github.privateKey });
-    github.hookConfig = { url: "https://factory-web.onrender.com/api/github/webhook", content_type: "form", secret: null, insecure_ssl: "0" };
+    github.hookConfig = { url: "https://factory.example/api/github/webhook", content_type: "form", secret: null, insecure_ssl: "0" };
     const first = await configureWebhook(deps);
-    expect(first).toEqual({ kind: "configured", hook: { url: "https://factory-web.onrender.com/api/github/webhook", content_type: "json" } });
+    expect(first).toEqual({ kind: "configured", hook: { url: "https://factory.example/api/github/webhook", content_type: "json" } });
     const stored = await webhookSecret(pg.db, keys);
     expect(stored).toMatch(/^[0-9a-f]{64}$/);
-    expect(github.hookConfig).toEqual({ url: "https://factory-web.onrender.com/api/github/webhook", content_type: "json", secret: stored, insecure_ssl: "0" });
+    expect(github.hookConfig).toEqual({ url: "https://factory.example/api/github/webhook", content_type: "json", secret: stored, insecure_ssl: "0" });
 
     await configureWebhook(deps);
     expect(await webhookSecret(pg.db, keys), "each press rotates the secret").not.toBe(stored);
@@ -55,8 +55,8 @@ describeDb("configureWebhook", () => {
     };
     await pg.db.delete(schema.githubApp);
     await saveGitHubApp(pg.db, keys, { appId: Number(github.appId), slug: github.slug, htmlUrl: "https://github.com/apps/x", ownerLogin: "ski043", clientId: "Iv1.x" }, { clientSecret: "c", webhookSecret: null, privateKey: github.privateKey });
-    github.hookConfig = { url: "https://factory-web.onrender.com/api/github/webhook", content_type: "json", secret: null, insecure_ssl: "0" };
-    const deps = { db: pg.db, keys, publicUrl: "https://factory-web.onrender.com", fetch: slowFirst };
+    github.hookConfig = { url: "https://factory.example/api/github/webhook", content_type: "json", secret: null, insecure_ssl: "0" };
+    const deps = { db: pg.db, keys, webhookOrigin: "https://factory.example", fetch: slowFirst };
 
     const first = configureWebhook(deps);
     await firstPatch;
@@ -71,15 +71,15 @@ describeDb("configureWebhook", () => {
     const github = new FakeGitHub();
     await pg.db.delete(schema.githubApp);
     await saveGitHubApp(pg.db, keys, { appId: Number(github.appId), slug: github.slug, htmlUrl: "https://github.com/apps/x", ownerLogin: "ski043", clientId: "Iv1.x" }, { clientSecret: "c", webhookSecret: null, privateKey: github.privateKey });
-    const deps = { db: pg.db, keys, publicUrl: "https://factory-web.onrender.com", fetch: github.fetch };
+    const deps = { db: pg.db, keys, webhookOrigin: "https://factory.example", fetch: github.fetch };
 
     expect(await configureWebhook(deps)).toEqual({
       kind: "no_hook",
-      step: `The App has no webhook yet. In the App's settings (https://github.com/settings/apps/${github.slug}) set the Webhook URL to https://factory-web.onrender.com/api/github/webhook, tick Active, save, then press Reset webhook on the GitHub App setup page.`,
+      step: `The App has no webhook yet. In the App's settings (https://github.com/settings/apps/${github.slug}) set the Webhook URL to https://factory.example/api/github/webhook, tick Active, save, then press Reset webhook on the GitHub App setup page.`,
     });
     expect(await webhookSecret(pg.db, keys), "a 404 leaves no secret, so the receiver still answers 503").toBeNull();
 
-    github.hookConfig = { url: "https://factory-web.onrender.com/api/github/webhook", content_type: "json", secret: null, insecure_ssl: "0" };
+    github.hookConfig = { url: "https://factory.example/api/github/webhook", content_type: "json", secret: null, insecure_ssl: "0" };
     await configureWebhook(deps);
     const working = await webhookSecret(pg.db, keys);
     github.hookFailures.push(502);
@@ -94,13 +94,13 @@ describeDb("configureWebhook", () => {
     const github = new FakeGitHub();
     await pg.db.delete(schema.githubApp);
     await saveGitHubApp(pg.db, keys, { appId: Number(github.appId), slug: github.slug, htmlUrl: "https://github.com/apps/x", ownerLogin: "ski043", clientId: "Iv1.x" }, { clientSecret: "c", webhookSecret: null, privateKey: github.privateKey });
-    const deps = { db: pg.db, keys, publicUrl: "https://factory-web.onrender.com", fetch: github.fetch };
+    const deps = { db: pg.db, keys, webhookOrigin: "https://factory.example", fetch: github.fetch };
     const [missing, configured, failed, unseen] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
 
     await configureWebhook(deps, { requestId: missing });
     expect(await webhookRunResult(pg.db, missing)).toEqual({ outcome: "no_hook", detail: expect.stringContaining("The App has no webhook yet") as string });
 
-    github.hookConfig = { url: "https://factory-web.onrender.com/api/github/webhook", content_type: "json", secret: null, insecure_ssl: "0" };
+    github.hookConfig = { url: "https://factory.example/api/github/webhook", content_type: "json", secret: null, insecure_ssl: "0" };
     await configureWebhook(deps, { requestId: configured });
     expect(await webhookRunResult(pg.db, configured)).toEqual({ outcome: "configured" });
 

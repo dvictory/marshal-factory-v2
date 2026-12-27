@@ -6,7 +6,6 @@ One admission check decides this. `admit()` in `apps/web/src/auth.ts` runs in th
 
 ## Sub-features
 
-- `auth-render` is the `Powered by Render` link with Render's mark under the sign-in buttons on `/sign-in`, faint, opening render.com in a new tab. Local.
 - `auth-redirect` sends every dashboard page to `/sign-in?next=<path>` when signed out, and sign-in returns to that path. Local.
 - `auth-401` answers 401 on `/api/board/stream`, `/api/activity/stream`, `/api/jobs/<id>/stream` and `/api/jobs/<id>/lens/<kind>` when signed out. Local.
 - `auth-public` leaves `/api/health`, `/api/github/webhook` and the app icons `/icon.svg` and `/apple-icon.png` public, so the sign-in tab shows the favicon. Local.

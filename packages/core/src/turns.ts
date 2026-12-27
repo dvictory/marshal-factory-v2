@@ -138,6 +138,8 @@ export interface TurnProgress {
   attempt: AttemptNumber;
   attemptVersion: number;
   sandbox: SandboxSlot;
+  /** The branch the attempt works from, pinned when it reserves its sandbox. */
+  baseBranch: string;
   workspace: { path: string; baseSha: string } | null;
   setup: WorkspaceSetup;
   turn: {

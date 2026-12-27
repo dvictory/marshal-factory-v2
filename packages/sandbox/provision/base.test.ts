@@ -49,16 +49,28 @@ test("every locked package comes from the npm registry with an integrity hash", 
   expect(unpinned.map(([path]) => path)).toEqual([]);
 });
 
-test("the downloads outside the lockfile are the Cursor tarball and the Chrome for Testing zip, pinned by version and sha256", () => {
+test("the downloads outside the lockfile are the Docker packages, the Cursor tarball and the Chrome for Testing zip, pinned by version and sha256", () => {
   expect([...script.matchAll(/^\s*curl .*$/gm)].map(([line]) => line.trim())).toEqual([
-    'curl -fsSL --proto =https -o "$tarball" "$CURSOR_AGENT_URL"',
-    'curl -fsSL --proto =https -o "$zip" "$CHROME_HEADLESS_SHELL_URL"',
+    'curl -fsSL --proto =https --continue-at - --speed-limit "$floor" --speed-time 8 -o "$1" "$2" && return',
+  ]);
+  expect([...script.matchAll(/^\s*download "(.*)$/gm)].map(([line]) => line.trim())).toEqual([
+    'download "$staging/$name.deb" "$DOCKER_URL/$name~debian.12~bookworm_amd64.deb" &',
+    'download "$tarball" "$CURSOR_AGENT_URL"',
+    'download "$zip" "$CHROME_HEADLESS_SHELL_URL"',
   ]);
   expect(pin("CURSOR_AGENT_URL")).toBe("https://downloads.cursor.com/lab/$CURSOR_AGENT_VERSION/linux/x64/agent-cli-package.tar.gz");
   expect(pin("CURSOR_AGENT_SHA256")).toMatch(/^[0-9a-f]{64}$/);
   expect(pin("CHROME_HEADLESS_SHELL_URL")).toBe("https://storage.googleapis.com/chrome-for-testing-public/$CHROME_HEADLESS_SHELL_VERSION/linux64/chrome-headless-shell-linux64.zip");
   expect(pin("CHROME_HEADLESS_SHELL_SHA256")).toMatch(/^[0-9a-f]{64}$/);
   expect(pin("GROK_SHA256")).toMatch(/^[0-9a-f]{64}$/);
+  const debs = /^DOCKER_DEBS=\(\n([\s\S]*?)^\)$/m.exec(script)?.[1]?.trim().split("\n") ?? [];
+  expect(debs).toHaveLength(6);
+  for (const deb of debs) expect(deb.trim()).toMatch(/^"[a-z.-]+_[$\w.-]+-1 [0-9a-f]{64}"$/);
+});
+
+test("the driver stops Docker by the name base.sh gives its unit", () => {
+  const driver = readFileSync(new URL("../../driver/src/bin/containers.ts", import.meta.url), "utf8");
+  for (const kind of ["socket", "service"]) expect(driver).toContain(`"${pin("DOCKER_UNIT")}.${kind}"`);
 });
 
 test("the Cursor tarball and the Grok binary are checked by sha256", () => {
@@ -113,3 +125,13 @@ test("pstack comes from GitHub by its pinned commit, the one host the builder al
   expect(script).toContain('git -C "$staging" fetch -q --depth 1 "$PSTACK_REPO" "$PSTACK_SHA"');
 });
 
+
+test("an image that already ran this very script is not provisioned again, and any edit provisions it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "base-installed-"));
+  const probe = (marker: string) => spawnSync("bash", ["-c", 'source "$1"; INSTALLED=$2; already_installed', "base-test", SCRIPT, marker], { encoding: "utf8" }).status;
+  writeFileSync(join(dir, "same"), `${sha256(readFileSync(SCRIPT))}\n`);
+  writeFileSync(join(dir, "older"), `${"0".repeat(64)}\n`);
+  expect(probe(join(dir, "same"))).toBe(0);
+  expect(probe(join(dir, "older"))).not.toBe(0);
+  expect(probe(join(dir, "absent"))).not.toBe(0);
+});

@@ -1,5 +1,5 @@
-import { actorOf, BaseSnapshotBuildId, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
-import { admitLlmCall, attemptStream, type Claimed, claimJob, createDatabase, deleteConnection, type JobDraft, saveConnection, saveRepoSecret, seedRepo, unsealConnection, type Database, insertEvents, llmTurnToken, loadPrHandoff, loadTurnProgress, otherLiveJobs, readStream, readyBaseSnapshot, recipeHashOf, recordIntent, recordPrResult, recordRecipeRead, requestTurn, revivePr, schema, sealingKeysFrom, settleLlmCall, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
+import { actorOf, BaseSnapshotBuildId, DEFAULT_REPO_POLICY, type Recipe, RepoFullName, type RunStatus, SandboxGroupId, SandboxId, SnapshotId, type TaskAttempt, type TaskStarter, type TurnId } from "@factory/core";
+import { admitLlmCall, attemptStream, type Claimed, claimJob, createDatabase, deleteConnection, type JobDraft, saveConnection, saveRepoSecret, seedRepo, unsealConnection, type Database, insertEvents, llmTurnToken, loadPrHandoff, loadTurnProgress, otherLiveJobs, readStream, readyBaseSnapshot, recipeHashOf, recordIntent, recordPrResult, recordRecipeRead, requestTurn, revivePr, schema, sealingKeysFrom, setRepoPolicy, settleLlmCall, turnHead, turnIdOf, unsealRepoSecrets } from "@factory/db";
 import { migrate } from "@factory/db/migrate";
 import { type DriverBundle, loadDriverBundle, spentAuth, StoredTurnInput, TurnInput, turnPaths } from "@factory/driver/host";
 import { turnRequested } from "@factory/events";
@@ -110,7 +110,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         FACTORY_WORKSPACE_ROOT: `${api.root}/workspace`,
         FACTORY_CREDS_ROOT: `${api.root}/factory/creds`,
       },
-      llm: { baseUrl: "https://factory.test/api/llm", tokenFor: (turn) => llmTurnToken(LLM_KEY, turn), openCallWaitMs: 0 },
+      llm: { baseUrl: "https://factory.test/api/llm", tokenFor: (turn) => llmTurnToken(LLM_KEY, turn), openCallWaitMs: 0, serverKey: async () => true },
       connections: connectionStore(pg.db, LLM_KEY),
       repoSecrets: (repo) => unsealRepoSecrets(pg.db, LLM_KEY, repo),
       driver: { bundle, root: `${api.root}/factory`, credsRoot: `${api.root}/factory/creds` },
@@ -386,7 +386,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
       for (const [name, recipe] of Object.entries(RECIPES)) {
         const repo = repoOf(name as keyof typeof RECIPES);
         await seedRepo(pg.db, repo);
-        await recordRecipeRead(pg.db, repo, "f".repeat(40), { kind: "ok", recipe }, new Date(), null);
+        await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe }, new Date(), null);
       }
       const owner = actorOf("owner1");
       await saveRepoSecret(pg.db, LLM_KEY, { repo: repoOf("secret"), name: "API_TOKEN", value: SECRETS.token, by: owner, requestId: randomUUID() });
@@ -436,6 +436,25 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         expect(facts.find((e) => e.type === "workspace.set_up")?.payload).toEqual({ ok: true });
         expect((await setupRuns(s)).map((dir) => realpathSync(dir)), "setup ran once, in the job's checkout").toEqual([realpathSync(await workspaceOf(s))]);
         expect(spawns(s)).toBe(1);
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a job claimed right after the default branch changed waits for that branch's recipe, then pins both",
+      async () => {
+        const repo = RepoFullName.parse("acme/setup-moved");
+        await seedRepo(pg.db, repo);
+        await recordRecipeRead(pg.db, repo, { branch: "main", mainSha: "f".repeat(40) }, { kind: "ok", recipe: RECIPES.fails }, new Date(), null);
+        await setRepoPolicy(pg.db, { repo, next: { ...DEFAULT_REPO_POLICY, defaultBranch: "develop" }, by: actorOf("owner1"), requestId: randomUUID() });
+        const s = await scenario({}, { claim: { repo } });
+        await expect(runTurn(s.deps, s.claimed.turn, run("trn-early"))).rejects.toThrow("the recipe of acme/setup-moved is not read on develop yet");
+        expect((await attemptFacts(s)).map((e) => e.type), "nothing is pinned to the old branch").toEqual(["attempt.started", "turn.requested"]);
+        await recordRecipeRead(pg.db, repo, { branch: "develop", mainSha: "e".repeat(40) }, { kind: "ok", recipe: RECIPES.ok }, new Date(), null);
+        expect((await runTurn(s.deps, s.claimed.turn, run("trn-later"))).outcome).toBe("done");
+        expect((await attemptFacts(s)).find((e) => e.type === "sandbox.reserved")?.payload).toMatchObject({ base_branch: "develop", recipe_hash: recipeHashOf(RECIPES.ok) });
+        const [attempt] = await pg.db.select({ baseBranch: schema.attempts.baseBranch }).from(schema.attempts).where(eq(schema.attempts.job, s.claimed.job));
+        expect(attempt?.baseBranch).toBe("develop");
       },
       TIMEOUT,
     );
@@ -762,7 +781,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   test(
-    "dropped execs at the reattach of a live driver fail the attempt for Render to retry, and never end the turn or reap its driver",
+    "dropped execs at the reattach of a live driver fail the attempt for the queue to retry, and never end the turn or reap its driver",
     async () => {
       const flaky = Object.create(api) as LocalSandboxApi;
       let dropping = false;
@@ -945,7 +964,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   const refusing = (over: Partial<SandboxApi>) => Object.assign(Object.create(api) as LocalSandboxApi, over) as unknown as SandboxApi;
-  const status = (statusCode: number) => Object.assign(new Error(`Render answered ${statusCode}`), { statusCode });
+  const status = (statusCode: number) => Object.assign(new Error(`the sandbox host answered ${statusCode}`), { statusCode });
 
   test(
     "a repo with no main branch ends the turn failed_start on the first attempt instead of failing every retry",
@@ -967,10 +986,10 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   test(
-    "a sandbox create Render refuses transiently is retried by Render, and the last attempt ends the turn failed_start",
+    "a sandbox create the host refuses transiently is retried by the queue, and the last attempt ends the turn failed_start",
     async () => {
       const s = await scenario({}, { sandboxApi: refusing({ create: async () => Promise.reject(status(503)) }) });
-      for (let n = 1; n <= 6; n++) await expect(runTurn(s.deps, s.claimed.turn, run(`trn-${n}`)), `attempt ${n}`).rejects.toThrow("Render answered 503");
+      for (let n = 1; n <= 6; n++) await expect(runTurn(s.deps, s.claimed.turn, run(`trn-${n}`)), `attempt ${n}`).rejects.toThrow("the sandbox host answered 503");
       expect((await loadTurnProgress(pg.db, s.claimed.turn)).turn.life.phase).toBe("pending");
       expect(await runTurn(s.deps, s.claimed.turn, run("trn-7", true))).toEqual({ turnId: s.claimed.turn, outcome: "failed_start" });
     },
@@ -978,7 +997,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   test(
-    "a ready base snapshot Render no longer has ends the turn failed_start at once and retires the row",
+    "a ready base snapshot the sandbox host no longer has ends the turn failed_start at once and retires the row",
     async () => {
       const group = SandboxGroupId.parse("sbg-deleted0000000000000");
       await seedReadyBaseSnapshot(pg, baseProvision().hash, group, "snp-deleted");
@@ -991,7 +1010,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   test(
-    "a ready base snapshot Render reports failed ends the turn failed_start at once and retires the row",
+    "a ready base snapshot the sandbox host reports failed ends the turn failed_start at once and retires the row",
     async () => {
       const group = SandboxGroupId.parse("sbg-failedsnap0000000000");
       await seedReadyBaseSnapshot(pg, baseProvision().hash, group, "snp-failed");
@@ -1007,7 +1026,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   test(
-    "a turn whose newest ready base snapshot Render no longer has retires it and attaches from the next ready one",
+    "a turn whose newest ready base snapshot the sandbox host no longer has retires it and attaches from the next ready one",
     async () => {
       const group = SandboxGroupId.parse("sbg-fallthrough000000000");
       const older = await seedReadyBaseSnapshot(pg, baseProvision().hash, group, "snp-local");
@@ -1035,7 +1054,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   test(
-    "a ready base snapshot Render still reports creating stays ready, and the create error goes back to Render to retry",
+    "a ready base snapshot the sandbox host still reports creating stays ready, and the create error goes back to the queue to retry",
     async () => {
       const group = SandboxGroupId.parse("sbg-creatingsnap00000000");
       const { id } = await seedReadyBaseSnapshot(pg, baseProvision().hash, group, "snp-creating");
@@ -1098,7 +1117,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   );
 
   test.each([true, false])(
-    "an openPr start Render refuses (last attempt: %p) records pr.failed open_failed once and settles the turn instead of rerunning it",
+    "an openPr start the queue refuses (last attempt: %p) records pr.failed open_failed once and settles the turn instead of rerunning it",
     async (last) => {
       const s = await scenario();
       let starts = 0;
@@ -1284,7 +1303,7 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
   });
 
   test(
-    "revivePr after a dispatch runTurn never recorded starts generation 2, not runTurn's key that Render would map back to its run",
+    "revivePr after a dispatch runTurn never recorded starts generation 2, not runTurn's key that the queue would map back to its run",
     async () => {
       const s = await scenario({ crash: throwOnNthHit("after-pr-start", 1).hook });
       await expect(runTurn(s.deps, s.claimed.turn, run("trn-last", true))).rejects.toBeInstanceOf(Crash);
@@ -1336,6 +1355,24 @@ describeDb("runTurn against Postgres, a local sandbox and the real driver", () =
         expect(api.created.length - created, "no sandbox").toBe(0);
         const [job] = await pg.db.select().from(schema.jobs).where(eq(schema.jobs.id, s.claimed.job));
         expect(job).toMatchObject({ harness: "grok", stage: "failed", stageEventId: `turn_failed:${s.claimed.turn}` });
+      },
+      TIMEOUT,
+    );
+
+    test(
+      "a Claude job with no connection and no server key ends not_connected with no sandbox, and runs once Claude is connected",
+      async () => {
+        await deleteConnection(pg.db, "claude");
+        const llm = { baseUrl: "https://factory.test/api/llm", tokenFor: (turn: TurnId) => llmTurnToken(LLM_KEY, turn), openCallWaitMs: 0, serverKey: async () => false };
+        const refused = await scenario({ llm });
+        const created = api.created.length;
+        expect((await runTurn(refused.deps, refused.claimed.turn, run("trn-nk"))).outcome).toBe("failed_not_connected");
+        expect(api.created.length - created, "no sandbox").toBe(0);
+
+        await saveConnection(pg.db, LLM_KEY, "claude", { method: "api_key", apiKey: "sk-ant-api03-test-000000000000" }, actorOf("owner"));
+        const connected = await scenario({ llm });
+        expect((await runTurn(connected.deps, connected.claimed.turn, run("trn-ck"))).outcome).toBe("done");
+        await deleteConnection(pg.db, "claude");
       },
       TIMEOUT,
     );

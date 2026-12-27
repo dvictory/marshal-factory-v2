@@ -103,19 +103,19 @@ describe("apps/web write boundary", () => {
   });
 
   test.each([
-    ['import { renderSandboxApi } from "@factory/sandbox";\nexport const x = renderSandboxApi;', "no-restricted-imports"],
+    ['import { incusSandboxes } from "@factory/sandbox";\nexport const x = incusSandboxes;', "no-restricted-imports"],
     ['import * as sandbox from "@factory/sandbox";\nexport const x = sandbox;', "no-restricted-imports"],
     ['import { buildBaseSnapshot } from "@factory/sandbox";\nexport const x = buildBaseSnapshot;', "no-restricted-imports"],
     ['export const x = () => import("@factory/sandbox");', "no-restricted-syntax"],
     ['export const x = () => import("@factory/driver/host");', "no-restricted-syntax"],
     ['import { driverHost } from "../../../../packages/driver/src/host";\nexport const x = driverHost;', "no-restricted-imports"],
-    ['import { renderSandboxApi } from "../../../packages/sandbox/src/render";\nexport const x = renderSandboxApi;', "no-restricted-imports"],
+    ['import { incusSandboxes } from "../../../packages/sandbox/src/incus";\nexport const x = incusSandboxes;', "no-restricted-imports"],
   ])("apps/web outside services.ts holds no exec surface: %p", async (code, rule) => {
     expect(await coreErrors(code, "apps/web/src/lens/probe.ts")).toEqual([rule]);
   });
 
   test("lets apps/web build a Lens from the raw sandbox API", async () => {
-    expect(await coreErrors('import { createLens } from "@factory/driver/lens";\nimport { renderSandboxApi } from "@factory/sandbox";\nexport const x = [createLens, renderSandboxApi];', "apps/web/src/services.ts")).toEqual([]);
+    expect(await coreErrors('import { createLens } from "@factory/driver/lens";\nimport { incusSandboxes } from "@factory/sandbox";\nexport const x = [createLens, incusSandboxes];', "apps/web/src/services.ts")).toEqual([]);
   });
 
   test.each([
@@ -130,7 +130,7 @@ describe("apps/web write boundary", () => {
   test("lets the local Lens spawn a shell, and nothing else it imports changes", async () => {
     const file = "apps/web/src/lens/local-lens.ts";
     expect(await coreErrors('import { spawn } from "node:child_process";\nimport { createLens } from "@factory/driver/lens";\nexport const x = [spawn, createLens];', file)).toEqual([]);
-    expect(await coreErrors('import { renderSandboxApi } from "@factory/sandbox";\nexport const x = renderSandboxApi;', file)).toEqual(["no-restricted-imports"]);
+    expect(await coreErrors('import { incusSandboxes } from "@factory/sandbox";\nexport const x = incusSandboxes;', file)).toEqual(["no-restricted-imports"]);
     expect(await coreErrors('import { append } from "@factory/db";\nexport const x = append;', file)).toEqual(["no-restricted-imports"]);
   });
 

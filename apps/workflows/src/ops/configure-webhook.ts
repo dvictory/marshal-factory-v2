@@ -11,7 +11,7 @@ export type ConfigureWebhookInput = z.infer<typeof ConfigureWebhookInput>;
 export interface ConfigureWebhookDeps {
   db: Db;
   keys: SealingKeys;
-  publicUrl: string;
+  webhookOrigin: string;
   fetch?: Fetch;
 }
 
@@ -39,10 +39,10 @@ async function rotate(deps: ConfigureWebhookDeps): Promise<ConfigureWebhookResul
   const secret = randomBytes(32).toString("hex");
   const app = gitHubApp(credentials, deps.fetch ? { fetch: deps.fetch } : {});
   try {
-    const hook = await rotateWebhookSecret(deps.db, deps.keys, secret, () => app.setHook({ url: webhookUrl(deps.publicUrl), secret }));
+    const hook = await rotateWebhookSecret(deps.db, deps.keys, secret, () => app.setHook({ url: webhookUrl(deps.webhookOrigin), secret }));
     return { kind: "configured", hook };
   } catch (error) {
-    if (error instanceof HookMissing) return { kind: "no_hook", step: noHookStep(stored.slug, deps.publicUrl) };
+    if (error instanceof HookMissing) return { kind: "no_hook", step: noHookStep(stored.slug, deps.webhookOrigin) };
     throw error;
   }
 }

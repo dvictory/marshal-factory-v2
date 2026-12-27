@@ -2,7 +2,7 @@
 
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import { type ConnectionMethod, HARNESS_IDS, HARNESSES, type HarnessId, type JobHarness, type ProviderId, turnCredentialSource } from "@factory/core";
+import { HARNESS_IDS, HARNESSES, type HarnessId, type JobHarness } from "@factory/core";
 import { TASK_MAX } from "@factory/events";
 import { ArrowUpIcon, ChevronRightIcon, BugIcon, CheckIcon, FlaskConicalIcon, GitBranchIcon, type LucideIcon, PackageIcon, PlusIcon, SquarePlusIcon } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
@@ -24,10 +24,6 @@ import { type ActionState, createJob } from "../../jobs/actions";
 
 // Ids this tab has submitted. A soft Back remounts the form with the server's old id, so it must not reuse one.
 const spent = new Set<string>();
-
-type Connected = Partial<Record<ProviderId, ConnectionMethod>>;
-
-const usable = (harness: HarnessId, connected: Connected) => turnCredentialSource(harness, connected[harness] ?? null, null) !== null;
 
 const FOCUS_KEYS = new Set(["/", "c"]);
 
@@ -56,13 +52,13 @@ const pill = "cursor-pointer outline-none transition-[background-color,border-co
 const IME_CONFIRM_MS = 100;
 
 /** `configure` is whether this person may change settings, so the composer links to the repo and harness pages. `notice` sits under the greeting. */
-export function NewJobForm({ submissionId: rendered, login, repos, connected, preset: workspace, configure = false, notice }: { submissionId: string; login: string; repos: readonly RepoOption[]; connected: Connected; preset: JobHarness; configure?: boolean; notice?: ReactNode }) {
+export function NewJobForm({ submissionId: rendered, login, repos, connected, preset: workspace, configure = false, notice }: { submissionId: string; login: string; repos: readonly RepoOption[]; connected: readonly HarnessId[]; preset: JobHarness; configure?: boolean; notice?: ReactNode }) {
   const reduce = useReducedMotion();
   const [submissionId, setSubmissionId] = useState(() => (spent.has(rendered) ? crypto.randomUUID() : rendered));
   const presetOf = (fullName: string): JobHarness => {
     const chosen = repos.find((option) => option.fullName === fullName)?.preset ?? workspace;
-    if (usable(chosen.harness, connected)) return chosen;
-    return { harness: HARNESS_IDS.find((id) => usable(id, connected)) ?? chosen.harness, model: null };
+    if (connected.includes(chosen.harness)) return chosen;
+    return { harness: HARNESS_IDS.find((id) => connected.includes(id)) ?? chosen.harness, model: null };
   };
   const [repo, setRepo] = useState(repos.length === 1 ? (repos[0]?.fullName ?? "") : "");
   const preset = presetOf(repo);
@@ -86,7 +82,7 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
   const form = useRef<HTMLFormElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const starter = useRef<{ timer: ReturnType<typeof setInterval>; text: string } | null>(null);
-  const unconnected = HARNESS_IDS.filter((id) => !usable(id, connected)).map((id) => HARNESSES[id].label);
+  const unconnected = HARNESS_IDS.filter((id) => !connected.includes(id)).map((id) => HARNESSES[id].label);
 
   useEffect(() => {
     const restored = (event: PageTransitionEvent) => {
@@ -272,7 +268,7 @@ export function NewJobForm({ submissionId: rendered, login, repos, connected, pr
               </SelectTrigger>
               <SelectPopup align="start" alignItemWithTrigger={false}>
                 {HARNESS_IDS.map((id) => {
-                  const ready = usable(id, connected);
+                  const ready = connected.includes(id);
                   return (
                     <SelectGroup key={id}>
                       <SelectGroupLabel className="flex items-center gap-1.5 px-2 py-1.5 font-medium text-muted-foreground text-xs">

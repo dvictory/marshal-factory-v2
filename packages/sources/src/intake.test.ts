@@ -85,11 +85,11 @@ describeDb("intake", () => {
     const logged: { msg: string; fields: Record<string, unknown> }[] = [];
     const ref = issue(3);
     const result = await intake(
-      { db: pg.db, tasks: async () => Promise.reject(new Error("Render API 503")), settings: NO_CAP, log: (msg, fields) => logged.push({ msg, fields }) },
+      { db: pg.db, tasks: async () => Promise.reject(new Error("the queue is down")), settings: NO_CAP, log: (msg, fields) => logged.push({ msg, fields }) },
       fromIssue(ref),
     );
     if (result.kind !== "claimed" || !result.claimed.turn) throw new Error("expected a claimed turn");
-    expect(logged).toEqual([{ msg: "the first run did not start; the reconcile cron dispatches it", fields: { job: jobIdOf(ref), error: "Error: Render API 503" } }]);
+    expect(logged).toEqual([{ msg: "the first run did not start; the reconcile cron dispatches it", fields: { job: jobIdOf(ref), error: "Error: the queue is down" } }]);
     const [turn] = await pg.db.select().from(schema.turns).where(eq(schema.turns.id, result.claimed.turn));
     expect(turn?.state).toBe("pending");
   });

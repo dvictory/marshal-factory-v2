@@ -18,7 +18,7 @@ import {
   tickSteps,
   wakeKick,
 } from "@factory/core";
-import { abandonStaleBaseSnapshotBuilds, abandonStaleWarmSnapshotBuilds, baseSnapshotStatuses, type Db, dueWakes, kickJob, pruneTaskAttempts, readHeartbeats, recordHeartbeat, repairBoardFacts, sandboxOwners, undeletedWarmSnapshots, unreadRecipeRepos, warmTargets } from "@factory/db";
+import { abandonStaleBaseSnapshotBuilds, abandonStaleWarmSnapshotBuilds, baseSnapshotStatuses, type Db, dueWakes, kickJob, pruneTaskRuns, readHeartbeats, recordHeartbeat, repairBoardFacts, sandboxOwners, undeletedWarmSnapshots, unreadRecipeRepos, warmTargets } from "@factory/db";
 import { BUILD_LEASE, factoryGroupIn, SANDBOX_STATUSES, type SandboxClient, type SandboxInfo, terminateBuilder } from "@factory/sandbox";
 import { z } from "zod";
 import { slackPlan } from "../slack/slack-sync";
@@ -104,7 +104,7 @@ async function readUnreadRecipes(deps: ReconcileDeps) {
 }
 
 /**
- * Abandons stuck warm builds, deletes retired warm snapshots Render has not confirmed deleted, and starts a build for a
+ * Abandons stuck warm builds, deletes retired warm snapshots the sandbox host has not confirmed deleted, and starts a build for a
  * repo whose current warm key has none, at most two a minute. A repo whose builds failed three times in a row waits for
  * a new key or the Rebuild button.
  */
@@ -176,7 +176,7 @@ export async function reconcile(deps: ReconcileDeps, input: ReconcileInput): Pro
     recipes: await isolated(() => readUnreadRecipes(deps)),
     warm: await isolated(() => settleWarmSnapshots(deps, at)),
     sweep: due.sweep ? await isolated(() => sweepAndCount(deps, at)) : "not_this_minute",
-    prune: due.prune ? await isolated(async () => ({ deleted: await pruneTaskAttempts(deps.db) })) : "not_this_minute",
+    prune: due.prune ? await isolated(async () => ({ deleted: await pruneTaskRuns(deps.db) })) : "not_this_minute",
     poll: due.poll ? await isolated(() => deps.tasks.start("pollSources", [{ at: input.at }], pollSourcesKey(at))) : "not_this_minute",
     retention: due.retention ? await isolated(() => deps.tasks.start("retention", [{ at: input.at }], retentionKey(at))) : "not_this_minute",
     slack: await isolated(() => syncSlack(deps, at)),

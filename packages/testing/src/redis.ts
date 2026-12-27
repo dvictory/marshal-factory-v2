@@ -6,7 +6,7 @@ const READY_TIMEOUT_MS = 30_000;
 
 let server: Promise<string> | undefined;
 
-/** A throwaway Redis per test process, standing in for Render Key Value. */
+/** A throwaway Redis per test process, standing in for a shared one. */
 export function redisServer(): Promise<string> {
   server ??= startContainer();
   return server;

@@ -2,10 +2,11 @@ import { type ControlId, controlIdOf, TurnId } from "@factory/core";
 import { type Db, loadTurnProgress } from "@factory/db";
 import { type ControlMessage, driverHost, type DriverHostOptions, FACTORY_ROOT, turnPaths } from "@factory/driver/host";
 import { TEXT_MAX } from "@factory/events";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { SandboxClient } from "@factory/sandbox";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
+import type { TaskContext } from "../queue/registry";
 
 const waitMs = z.number().int().positive().max(600_000).default(300_000);
 export const ControlInput = z.discriminatedUnion("action", [
@@ -15,10 +16,10 @@ export const ControlInput = z.discriminatedUnion("action", [
 
 export type ControlRequest = { input: z.infer<typeof ControlInput>; key: string };
 
-/** Render retries a run under one task run id, so every attempt keys its control file the same. */
-export function controlRequest(ctx: { metadata: { taskRunId?: string } }, raw: unknown): ControlRequest {
+/** Every attempt of a run carries its id, so each keys its control file the same. */
+export function controlRequest(ctx: Pick<TaskContext, "runId">, raw: unknown): ControlRequest {
   const input = ControlInput.parse(raw);
-  return { input, key: `${input.turn}:${input.requestId ?? ctx.metadata.taskRunId ?? randomUUID()}` };
+  return { input, key: `${input.turn}:${input.requestId ?? ctx.runId}` };
 }
 
 const THIRTEEN_DIGIT_MS = { from: 1_000_000_000_000, span: 9_000_000_000_000 } as const;

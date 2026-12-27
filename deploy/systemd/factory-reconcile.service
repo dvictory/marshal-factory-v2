@@ -1,0 +1,18 @@
+[Unit]
+Description=Marshal Factory reconcile tick
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=factory
+Group=factory
+WorkingDirectory=/opt/marshal-factory
+Environment=NODE_ENV=production FACTORY_ENV=production
+EnvironmentFile=/etc/marshal-factory/factory.env
+ExecStart=/usr/local/bin/bun apps/reconcile/src/index.ts
+TimeoutStartSec=50
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict

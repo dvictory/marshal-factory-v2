@@ -3,7 +3,7 @@ import { GitHubError } from "@factory/github";
 import { expect, test } from "bun:test";
 import { classify, Refused } from "./failure";
 
-const render = (statusCode: number) => Object.assign(new Error(`Render ${statusCode}`), { statusCode });
+const render = (statusCode: number) => Object.assign(new Error(`the sandbox host ${statusCode}`), { statusCode });
 const ended = (sandboxStatus: string) => Object.assign(new Error("Failed to get connect token: sandbox sbx-1 was terminated"), { statusCode: 409, code: "sandbox_not_running", sandboxStatus });
 
 test.each([

@@ -1,6 +1,6 @@
 import { controlIdOf, type ControlKind, outcomeOf, SandboxGroupId, type SandboxId, SnapshotId, SWEEP, TurnId, turnPrompt } from "@factory/core";
 import { type AgentEvent, parseLine } from "@factory/events";
-import { renderSandboxApi, resolveWorkspaceId, SandboxClient } from "@factory/sandbox";
+import { incusSandboxes, SandboxClient } from "@factory/sandbox";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { type DriverHost, driverHost, type FollowEnd, loadDriverBundle } from "../src/host";
@@ -32,12 +32,11 @@ const planned: PlannedControl[] = [
 ];
 const controlled = planned.length > 0 || args["kill-after-steer"];
 if (args["kill-after-steer"] && !planned.some((c) => c.kind === "steer")) throw new Error("--kill-after-steer needs a --steer-after");
-const renderKey = process.env.RENDER_API_KEY;
 const llmUrl = process.env.FACTORY_LLM_URL;
 const llmToken = process.env.FACTORY_LLM_TOKEN;
-if (!renderKey || !llmUrl || !llmToken || !args.snapshot || !args.group) {
+if (!llmUrl || !llmToken || !args.snapshot || !args.group) {
   throw new Error(
-    "usage: RENDER_API_KEY=… FACTORY_LLM_URL=https://…/api/llm FACTORY_LLM_TOKEN=sft1.… bun live-turn.ts --snapshot snp-… --group sbg-… [--record] [--model haiku]\n" +
+    "usage, on the Incus host: FACTORY_LLM_URL=https://…/api/llm FACTORY_LLM_TOKEN=sft1.… bun live-turn.ts --snapshot snp-… --group sbg-… [--record] [--model haiku]\n" +
       "  [--steer-after <seq>]… [--cancel-after <seq>] [--kill-after-steer] [--json <path>]: one controlled turn instead of the Phase 1 checks\n" +
       "The sandbox reaches the model only through a factory proxy; the token must be one that proxy admits.",
   );
@@ -56,7 +55,7 @@ const check = (ok: boolean, what: string, detail: unknown = "") => {
 const FIXTURES = fileURLToPath(new URL("../../testing/fixtures/acp/", import.meta.url));
 const WORKSPACE = "/workspace/demo";
 
-const sandboxes = new SandboxClient(renderSandboxApi(renderKey, await resolveWorkspaceId(renderKey, process.env.RENDER_WORKSPACE_ID)));
+const sandboxes = new SandboxClient(incusSandboxes(process.env));
 await buildDriver();
 const bundle = loadDriverBundle();
 log("bundle", { sha12: bundle.sha12, driverBytes: bundle.driver.length, reportMcpBytes: bundle.reportMcp.length });

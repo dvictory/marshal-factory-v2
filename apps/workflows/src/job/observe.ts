@@ -29,8 +29,8 @@ export interface ObserveOptions {
 }
 
 /**
- * At most GITHUB_READS.fullObserve requests. The base's required checks cost two (rulesets and classic protection), and
- * are read only when they decide the outcome, once per head and base.
+ * At most GITHUB_READS.fullObserve requests, and `workflowRuns` more when a check ran again. The base's required checks
+ * cost two (rulesets and classic protection), and are read only when they decide the outcome, once per head and base.
  */
 export async function observePr(reader: PrReader, repo: RepoFullName, number: number, { seenAt, required: recorded, now }: ObserveOptions): Promise<PrObservation> {
   const { changedFiles, baseBranch, title: _title, ...pull } = await reader.pull(repo, number);

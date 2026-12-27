@@ -1,0 +1,29 @@
+# Optional, so install.sh leaves it out. deploy/README.md says how to set it up.
+[Unit]
+Description=Marshal Factory webhook tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+DynamicUser=true
+# The user this runs as can read the tunnel's own two files and none of the factory's secrets.
+LoadCredential=config.yml:/etc/marshal-factory/tunnel/config.yml
+LoadCredential=credentials.json:/etc/marshal-factory/tunnel/credentials.json
+ExecStart=/usr/bin/cloudflared --no-autoupdate --config ${CREDENTIALS_DIRECTORY}/config.yml tunnel run --credentials-file ${CREDENTIALS_DIRECTORY}/credentials.json
+Restart=always
+RestartSec=5
+TimeoutStartSec=60
+
+CapabilityBoundingSet=
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

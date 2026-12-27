@@ -103,14 +103,14 @@ export function SpendSplitCard({ total, groupings, usdPerHour }: { total: SpendL
             </span>
           ) : null}
         </div>
-        <p className="text-muted-foreground text-xs">{missing ? `Model spend plus Render sandbox compute. Leaves out ${missing}.` : "Model spend plus the Render sandbox compute estimate."}</p>
+        <p className="text-muted-foreground text-xs">{missing ? `Model spend plus sandbox compute. Leaves out ${missing}.` : "Model spend plus the sandbox compute estimate."}</p>
       </div>
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 border-y py-3 @min-[30rem]:grid-cols-4">
         <TotalStat label="Model spend" title="What the harnesses priced. Codex and Cursor report no price, so their turns are unpriced and count in Tokens.">
           {total.model.usd === null ? (missingLabel(missingOf(total.model)) ?? formatUsd(0)) : formatUsd(total.model.usd)}
         </TotalStat>
-        <TotalStat label="Compute estimate" title={`Up to ${formatRate(usdPerHour)} while a sandbox is awake, the compute rate on the Settings page. Render records no suspend, so each piece of work counts until 15 minutes after it ends.`}>
+        <TotalStat label="Compute estimate" title={`Up to ${formatRate(usdPerHour)} while a sandbox is awake, the compute rate on the Settings page. The factory records no suspend, so each piece of work counts until 15 minutes after it ends.`}>
           {computePrice(total.computeSeconds, usdPerHour)}
         </TotalStat>
         <TotalStat label="Turns" title="Turns that ran and ended in the period. Not metered turns reported neither a price nor tokens." hint={total.model.unmeteredTurns > 0 ? `${total.model.unmeteredTurns} not metered` : undefined}>

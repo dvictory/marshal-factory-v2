@@ -1,5 +1,5 @@
 import { type GitHubAppInfo, recentDeliveries, storedGitHubApp, webhookSecret } from "@factory/db";
-import { PERMISSION_LABELS } from "@factory/core";
+import { ingressOf, PERMISSION_LABELS } from "@factory/core";
 import { type AppConfig, appManifest, type Installations, installUrl, MANIFEST_FORM_URL, missingPermissions, REQUIRED_APP_CONFIG } from "@factory/github";
 import { randomBytes } from "node:crypto";
 import { authConfig } from "../../../../auth";
@@ -7,6 +7,7 @@ import { MANIFEST_STATE_FLOW } from "../../../../github-app";
 import { issueState } from "../../../../oauth-state";
 import { requireCan } from "../../../../principal";
 import { db, sealingKey } from "../../../../services";
+import { webhookOrigin } from "../../../../webhook-origin";
 import { WebhookSection } from "./webhook-section";
 import { storedApp } from "../../../../github/app";
 import { type HookState, readHookState } from "../../../../github/hook-state";
@@ -70,7 +71,7 @@ async function newManifestState(sessionId: string): Promise<string> {
 }
 
 function CreateApp({ state }: { state: string }) {
-  const manifest = appManifest(authConfig(process.env).baseURL, randomBytes(3).toString("hex"));
+  const manifest = appManifest(authConfig(process.env).baseURL, randomBytes(3).toString("hex"), { webhookOrigin: ingressOf(process.env) === "webhook" ? webhookOrigin() : null });
   return (
     <ConnectionCard
       header={<ConnectionHeader heading="h2" label="Create the GitHub App" mark="GitHub" tone="off" status="Not connected" />}
@@ -95,21 +96,19 @@ async function installationsOf(): Promise<InstallationCheck> {
   try {
     const app = await storedApp();
     if (!app) return { kind: "unreachable", error: "the App's credentials are missing" };
-    const [config, installations, hook] = await Promise.all([app.config(), app.installations(), readHookState(app, origin())]);
+    const [config, installations, hook] = await Promise.all([app.config(), app.installations(), readHookState(app, webhookOrigin())]);
     return { kind: "listed", app: config, installations, hook };
   } catch (error) {
     return { kind: "unreachable", error: error instanceof Error ? error.message : String(error) };
   }
 }
 
-const origin = () => new URL(authConfig(process.env).baseURL).origin;
-
 const installedOn = (installations: Installations) => installations.map((installation) => installation.account?.login ?? `installation ${installation.id}`).join(", ");
 
 async function StoredApp({ app, installations }: { app: GitHubAppInfo; installations: InstallationCheck }) {
   const secretStored = (await webhookSecret(db().db, sealingKey())) !== null;
   const webhook = {
-    origin: origin(),
+    origin: webhookOrigin(),
     slug: app.slug,
     secretStored,
     events: installations.kind === "listed" ? installations.app.events : null,
@@ -143,10 +142,17 @@ async function StoredApp({ app, installations }: { app: GitHubAppInfo; installat
       >
         {installations.kind === "unreachable" ? <Unreachable what="Could not ask GitHub where the App is installed." error={installations.error} /> : <Checklist app={installations.app} installations={installations.installations} slug={app.slug} />}
       </ConnectionCard>
-      <WebhookSection {...webhook} />
+      {ingressOf(process.env) === "webhook" ? <WebhookSection {...webhook} /> : <Polling />}
     </>
   );
 }
+
+const Polling = () => (
+  <p className="text-pretty text-muted-foreground text-sm" data-ingress="poll">
+    The factory reads GitHub every few minutes, so it needs no webhook. To have GitHub call it as well, give its webhook routes a public address in <code className="font-mono text-xs">FACTORY_WEBHOOK_URL</code> and set{" "}
+    <code className="font-mono text-xs">FACTORY_INGRESS=webhook</code>.
+  </p>
+);
 
 const permissionName = (name: string) => `${PERMISSION_LABELS[name] ?? name} ${REQUIRED_APP_CONFIG.permissions[name as keyof typeof REQUIRED_APP_CONFIG.permissions]}`;
 

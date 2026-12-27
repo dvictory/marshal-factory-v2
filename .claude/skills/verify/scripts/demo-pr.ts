@@ -2,13 +2,13 @@
  * Gives a demo job the PR its turn asked for. The local workspace is scratch, so the local openPr settles every request as
  * failed: scratch_workspace. This records the PR the real openPr would have opened (through recordPrResult), puts it on
  * the fake GitHub with its checks, and runs the real advanceJob in this process with a GitHub reader on that fake, so the
- * factory observes the PR, decides on it and merges it the way it does on Render.
+ * factory observes the PR, decides on it and merges it the way it does on a host.
  */
 import { AttemptNumber, JobId, TurnId } from "@factory/core";
-import { createDatabase, loadPrHandoff, recordPrResult } from "@factory/db";
+import { createDatabase, loadPrHandoff, pgTasks, recordPrResult } from "@factory/db";
 import { loadDriverBundle } from "@factory/driver/host";
 import { type FakeGitHub, LocalSandboxApi } from "@factory/testing";
-import { renderTasks, type SandboxApi, SandboxClient } from "@factory/sandbox";
+import { type SandboxApi, SandboxClient } from "@factory/sandbox";
 import { join } from "node:path";
 import { advanceJob } from "../../../../apps/workflows/src/job/advance-job";
 import { noJobCrash } from "../../../../apps/workflows/src/job/crash";
@@ -30,7 +30,7 @@ export function demoPrs(env: Record<string, string>, github: FakeGitHub): DemoPr
   const db = database.db;
   const api = new LocalSandboxApi({}, { root: env.FACTORY_LOCAL_SANDBOX_ROOT ?? "" });
   const sandboxes = new SandboxClient(api as unknown as SandboxApi, { pollMs: 50 });
-  const tasks = renderTasks("local-dev", env.FACTORY_WORKFLOW_SLUG ?? "local", { localDev: true });
+  const tasks = pgTasks(db);
   const driver = { bundle: loadDriverBundle(join(REPO_ROOT, "packages/driver/dist")), root: `${api.root}/factory`, credsRoot: `${api.root}/factory/creds` };
   const wiring = {
     db,

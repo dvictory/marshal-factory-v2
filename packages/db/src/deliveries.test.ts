@@ -1,5 +1,5 @@
 import { AttemptNumber, attemptBranch, factoryEventId, type JobId, jobId, RepoFullName, reportMoveId, TurnId } from "@factory/core";
-import { attemptStarted, jobClaimed, mergeRecorded, prOpened, watchEnded } from "@factory/events";
+import { attemptStarted, jobClaimed, mergeRecorded, prOpened, sandboxReserved, watchEnded } from "@factory/events";
 import { parseDelivery } from "@factory/github";
 import { describeDb, freshDatabase, signWebhook, type TestDatabase } from "@factory/testing";
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -33,7 +33,7 @@ describeDb("recordDelivery on Postgres", () => {
 
   const repo = () => `acme/web-${randomUUID().slice(0, 8)}`;
 
-  async function job(inRepo: string, pr: { number: number; head: string } | null): Promise<JobId> {
+  async function job(inRepo: string, pr: { number: number; head: string } | null, baseBranch?: string): Promise<JobId> {
     const key = `FAC-${randomUUID().slice(0, 8)}`;
     const id = jobId("linear", key);
     const turn = TurnId.parse(`turn_${randomUUID().replaceAll("-", "").slice(0, 24)}`);
@@ -41,6 +41,7 @@ describeDb("recordDelivery on Postgres", () => {
     await pg.db.transaction(async (tx) => {
       await append(tx, jobStream(id), [{ type: jobClaimed, source, payload: { key, title: "Sort the list", repo: inRepo } }], { expectedVersion: 0 });
       await insertEvents(tx, attemptStream(id, AttemptNumber.parse(1)), [{ type: attemptStarted, source, payload: {} }], { expectedVersion: 0 });
+      if (baseBranch) await insertEvents(tx, attemptStream(id, AttemptNumber.parse(1)), [{ type: sandboxReserved, source, payload: { name: "fx-branch", base_branch: baseBranch } }]);
       if (!pr) return;
       await insertEvents(tx, attemptStream(id, AttemptNumber.parse(1)), [{ type: prOpened, source, payload: { turn_id: turn, number: pr.number, url: `https://github.com/${inRepo}/pull/${pr.number}`, head_sha: pr.head } }]);
       await moveStageNow(tx, id, { stage: "pr", eventId: reportMoveId(turn, 1) });
@@ -102,6 +103,14 @@ describeDb("recordDelivery on Postgres", () => {
     expect(await recordDelivery(pg.db, delivery("push", { ref: "refs/heads/factory/x", after: "f".repeat(40) }, r), new Date()), "a push to another branch hints nothing").toEqual({ duplicate: false, jobs: [], watched: [] });
     expect(await recordDelivery(pg.db, delivery("push", { ref: "refs/heads/main", after: "f".repeat(40) }, r), new Date())).toEqual({ duplicate: false, jobs: pr, watched: [] });
     expect(Object.keys(await wakes([...pr, working, elsewhere])).sort()).toEqual(pr);
+  });
+
+  test("a push hints the pr jobs that work from that branch, not the ones that work from another", async () => {
+    const r = repo();
+    const onMain = await job(r, { number: 6, head: "d".repeat(40) });
+    const onDevelop = await job(r, { number: 7, head: "e".repeat(40) }, "develop");
+    expect(await recordDelivery(pg.db, delivery("push", { ref: "refs/heads/develop", after: "f".repeat(40) }, r), new Date())).toEqual({ duplicate: false, jobs: [onDevelop], watched: [] });
+    expect(await recordDelivery(pg.db, delivery("push", { ref: "refs/heads/main", after: "f".repeat(40) }, r), new Date())).toEqual({ duplicate: false, jobs: [onMain], watched: [] });
   });
 
   test("a pull request maps by number, and by its factory head branch before its number is projected", async () => {

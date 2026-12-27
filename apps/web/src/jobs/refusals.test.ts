@@ -65,6 +65,6 @@ describe("refusal text", () => {
   test("a PR the close found merged reads as merged, with no step to close it and the fact that a new attempt is not told about it", () => {
     const detail = "#40 was merged on GitHub before the factory could close it. Press Retry again to start a new attempt anyway.";
     const text = retryRefusedText({ reason: "close_refused", detail, close: { number: 40, merged: true } });
-    expect(text).toBe("PR #40 was merged on GitHub before the factory could close it, so its work is on main. Press Retry again only to start a new attempt anyway. That attempt is not told about PR #40.");
+    expect(text).toBe("PR #40 was merged on GitHub before the factory could close it, so its work is on the base branch. Press Retry again only to start a new attempt anyway. That attempt is not told about PR #40.");
   });
 });

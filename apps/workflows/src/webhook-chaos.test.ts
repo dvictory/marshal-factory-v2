@@ -353,7 +353,7 @@ describeDb("webhook chaos: Linear issues", () => {
 const HEAD = "d".repeat(40);
 
 const turnStarted = (name: string): TurnFact[] => [
-  { kind: "sandbox_reserved", name, recipeHash: null },
+  { kind: "sandbox_reserved", name, recipeHash: null, baseBranch: "main" },
   { kind: "sandbox_attached", name, sandboxId: SandboxId.parse(`sbx-${name}`), snapshotId: SnapshotId.parse(`snp-${name}`), credential: "proxy" },
   { kind: "workspace_prepared", path: `/workspace/${name}`, baseSha: "e".repeat(40), mode: "clone" },
   { kind: "turn_started", runId: `trn-${name}`, sandboxId: SandboxId.parse(`sbx-${name}`), deadline: new Date(Date.now() + 3_600_000), credential: "proxy" },

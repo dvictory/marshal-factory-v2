@@ -50,9 +50,10 @@ export const MERGEABILITY_POLL = { everyMs: 5_000, rereads: 3, thenMs: 60_000 } 
 /**
  * GitHub requests one reactor run may make (the perf budget), and the most a full read of a PR costs: the installation
  * lookup, the pull, check runs, statuses, reviews, one page of files, and the base's rulesets and branch for its required
- * checks. A pull re-read costs one.
+ * checks. A pull re-read costs one. Telling a rerun check from another of its name costs `workflowRuns` on top, at a
+ * commit where a check that has not passed has a newer namesake.
  */
-export const GITHUB_READS = { perRun: 8, fullObserve: 8, ciEvidence: 1 + 2 * EVIDENCE_MAX.checks, reviewEvidence: 1, branchPr: 1 } as const;
+export const GITHUB_READS = { perRun: 8, fullObserve: 8, workflowRuns: 1, ciEvidence: 1 + 2 * EVIDENCE_MAX.checks, reviewEvidence: 1, branchPr: 1 } as const;
 
 export const MERGE_REVERT_POLL = { reads: 3, everyMs: 5_000 } as const;
 export const MERGE_REVERT_FILE_PAGES = 1;
@@ -192,6 +193,8 @@ export interface JobProgress {
   attempt: {
     n: AttemptNumber;
     version: number;
+    /** The branch the attempt works from. Before it reserves a sandbox nothing is pinned, and nothing reads this. */
+    baseBranch: string;
     sandbox: SandboxSlot;
     released: boolean;
     /** sandbox.release_requested: the sandbox goes as soon as no turn or command holds it, kept window or not, until released. */
@@ -232,7 +235,7 @@ export interface RunMemory {
   triedRetries: ReadonlySet<string>;
   checkedPrDispatch: ReadonlySet<TurnId>;
   runs: ReadonlyMap<string, RunStatus>;
-  /** Runs this advanceJob run asked Render to cancel, so a refused cancel is not asked again. */
+  /** Runs this advanceJob run asked the queue to cancel, so a refused cancel is not asked again. */
   cancelledRuns: ReadonlySet<string>;
   /** Stopped turns this run followed to their end, so a follow that could not end one falls to turn health. */
   followedTurns: ReadonlySet<TurnId>;
@@ -699,6 +702,7 @@ export function mergeInputOf(p: JobProgress, read: PrObservation, now: Date): Me
   const seenAt = p.pr?.headSeenAt.get(read.headSha) ?? read.at;
   return {
     pr: read,
+    baseBranch: p.attempt.baseBranch,
     headOwned: p.attempt.ownedHeads.has(read.headSha),
     assessment: p.pr?.assessments.get(read.headSha) ?? null,
     limits: loopReasons(p, read),
@@ -924,7 +928,7 @@ export function decideWatchStep(p: JobProgress, reads: RunMemory, now: Date): Jo
     const failed = failureOf(revertMerge);
     if (failed !== null) return end("revert_failed", failed, revertMerge.effect.revertNumber, revertMerge.effect.comparedSha);
     const { revertNumber, comparedSha, failed: names } = revertMerge.effect;
-    return end("reverted", `Reverted in #${revertNumber}: main went red at ${m.sha.slice(0, 7)} (${names.join(", ")}).`, revertNumber, comparedSha);
+    return end("reverted", `Reverted in #${revertNumber}: ${p.attempt.baseBranch} went red at ${m.sha.slice(0, 7)} (${names.join(", ")}).`, revertNumber, comparedSha);
   }
   if (revert) {
     if (isOpenEffect(revert) || revert.effect.op !== "revert_pr") return null;
@@ -948,16 +952,16 @@ export function decideWatchStep(p: JobProgress, reads: RunMemory, now: Date): Jo
   }
 
   const compare = comparedCommitOf({ method: m.method, mainBefore: m.mainBefore });
-  if (!compare) return end("expired", "A rebase merge without main's earlier head cannot be judged, so nothing is reverted.", null);
+  if (!compare) return end("expired", `A rebase merge without ${p.attempt.baseBranch}'s earlier head cannot be judged, so nothing is reverted.`, null);
   const read = reads.main?.mergeId === m.id ? reads.main : null;
-  if (!read && now >= watchUntil(m)) return end("expired", "The watch window ended before main was judged, so nothing is reverted.", null);
+  if (!read && now >= watchUntil(m)) return end("expired", `The watch window ended before ${p.attempt.baseBranch} was judged, so nothing is reverted.`, null);
   const hinted = p.wake.hintedAt !== null && read !== null && ("main" in read ? read.main.at : read.at) < p.wake.hintedAt;
   if (!read || hinted) return affordable(OBSERVE_MAIN_GETS) ? { kind: "observe_main", mergeId: m.id, sha: m.sha, compare } : overBudget;
   if ("failed" in read) {
-    if (now >= watchUntil(m)) return end("expired", `Main could not be read before the watch ended: ${read.failed}`, null);
+    if (now >= watchUntil(m)) return end("expired", `The checks on ${p.attempt.baseBranch} could not be read before the watch ended: ${read.failed}`, null);
     return wait(new Date(Math.min(watchUntil(m).getTime(), now.getTime() + WATCH.pollMs)), "watch");
   }
-  const verdict = decideWatch(m, read.main, read.compared, now);
+  const verdict = decideWatch({ at: m.at, branch: p.attempt.baseBranch }, read.main, read.compared, now);
   switch (verdict.kind) {
     case "wait":
       return wait(verdict.until, "watch");
@@ -980,7 +984,7 @@ export function roundsOf(turns: readonly Pick<TurnView, "cause">[], kind: LoopKi
 
 export const REVIEW_GAVE_UP = `The review loop gave up after ${JOB_LIMITS.reviewRounds} rounds.`;
 
-export const CONFLICT_GAVE_UP = `The pull request still conflicts with main after ${JOB_LIMITS.conflictRounds} conflict rounds.`;
+export const conflictGaveUp = (baseBranch: string) => `The pull request still conflicts with ${baseBranch} after ${JOB_LIMITS.conflictRounds} conflict rounds.`;
 
 export const ciGaveUp = (failing: readonly string[]) => `CI still fails after ${JOB_LIMITS.ciFixRounds} fix rounds${failing.length > 0 ? `: ${failing.join(", ")}` : "."}`;
 
@@ -997,8 +1001,8 @@ export function loopReasons(p: JobProgress, read: PrObservation): string[] {
   if (p.attempt.turns.length >= JOB_LIMITS.turnsPerAttempt) reasons.push(`This attempt reached ${JOB_LIMITS.turnsPerAttempt} turns.`);
   if (failing && hadRoundAt(p, "ci_fix", head)) reasons.push(`CI still fails at ${head.slice(0, 7)}, which already had its fix round: ${failing.join(", ")}`);
   else if (roundsOf(p.attempt.turns, "ci_fix") >= ROUNDS.ci_fix) reasons.push(failing ? ciGaveUp(failing) : `The CI fix loop used all ${ROUNDS.ci_fix} rounds.`);
-  if (conflicting && hadRoundAt(p, "conflict", head)) reasons.push(`The pull request still conflicts with main at ${head.slice(0, 7)}, which already had its conflict round.`);
-  else if (roundsOf(p.attempt.turns, "conflict") >= ROUNDS.conflict) reasons.push(conflicting ? CONFLICT_GAVE_UP : `The conflict loop used all ${ROUNDS.conflict} rounds.`);
+  if (conflicting && hadRoundAt(p, "conflict", head)) reasons.push(`The pull request still conflicts with ${p.attempt.baseBranch} at ${head.slice(0, 7)}, which already had its conflict round.`);
+  else if (roundsOf(p.attempt.turns, "conflict") >= ROUNDS.conflict) reasons.push(conflicting ? conflictGaveUp(p.attempt.baseBranch) : `The conflict loop used all ${ROUNDS.conflict} rounds.`);
   if (roundsOf(p.attempt.turns, "review") >= ROUNDS.review) reasons.push(pendingReviewOf(read.reviews, p.attempt.turns) ? REVIEW_GAVE_UP : `The review loop used all ${ROUNDS.review} rounds.`);
   return reasons;
 }
@@ -1050,7 +1054,7 @@ function decideConflict(p: JobProgress, read: PrObservation, now: Date): JobStep
     kind: "request_turn",
     kindOf: "conflict",
     cause: { kind: "conflict", head, round },
-    prompt: composeTurnPrompt({ kind: "conflict", loop: { pr: read.number, round, of: JOB_LIMITS.conflictRounds }, job: turnOrigin(p) }),
+    prompt: composeTurnPrompt({ kind: "conflict", loop: { pr: read.number, round, of: JOB_LIMITS.conflictRounds }, baseBranch: p.attempt.baseBranch, job: turnOrigin(p) }),
     move: { stage: "implementing", eventId: factoryEventId("conflict", head) },
   };
 }
@@ -1123,7 +1127,7 @@ export function decideCommand(p: JobProgress, reads: RunMemory, now: Date): JobS
 /**
  * The pinned recipe's checks run once per head of the attempt, in a sandbox of their own (the runChecks task). A run that
  * is over without checks.finished is recorded as lost under the same key a result would take, so the head is not started
- * again: Render hands back the same run for a repeated key.
+ * again: the queue hands back the same run for a repeated key.
  */
 export function decideChecks(p: JobProgress, reads: RunMemory, now: Date): JobStep | null {
   const head = p.pr?.head;

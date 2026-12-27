@@ -1,7 +1,7 @@
 import { nextTurnStep, openPrKey, type SandboxId, type TaskAttempt, TURN_DEADLINE_MS, type TurnId, type TurnOutcome, turnPrompt, type TurnProgress, type TurnStep } from "@factory/core";
-import { endTurnUnlessDecided, kickJob, kickWaitingJobs, loadPrHandoff, loadRepoRecipe, loadTurnProgress, recordPrResult, recordTurnFact, stopRequested, turnCostUsd } from "@factory/db";
+import { endTurnUnlessDecided, kickJob, kickWaitingJobs, loadPrHandoff, loadRepoRecipe, loadTurnProgress, recordPrResult, recordTurnFact, repoDefaultBranch, stopRequested, turnCostUsd } from "@factory/db";
 import { driverHost, type TurnAuth, type TurnInputFields, turnInputIssue } from "@factory/driver/host";
-import { classify, type Failure } from "../failure";
+import { classify, type Failure, Refused } from "../failure";
 import type { OpenPrInput } from "../pr/open-pr";
 import { jobPolicy, recordSignIn, turnCredential, writeBackLogin } from "./connection";
 import type { TurnDeps } from "./deps";
@@ -83,7 +83,7 @@ async function afterStepFailed(deps: TurnDeps, p: TurnProgress, step: ActiveStep
 const inputOf = (p: TurnProgress, cwd: string, auth: TurnAuth): TurnInputFields => ({
   turn_id: p.turn.id,
   input_id: p.turn.id,
-  prompt: turnPrompt(p.turn.kind, p.turn.baseRefresh ? `${p.turn.prompt}\n\norigin/main is at ${p.turn.baseRefresh.sha}.` : p.turn.prompt),
+  prompt: turnPrompt(p.turn.kind, p.turn.baseRefresh ? `${p.turn.prompt}\n\norigin/${p.baseBranch} is at ${p.turn.baseRefresh.sha}.` : p.turn.prompt),
   resume: p.turn.resume ? { session_id: p.turn.resume.sessionId } : null,
   cwd,
   model: p.turn.model,
@@ -104,8 +104,13 @@ async function performTurnStep(deps: TurnDeps, p: TurnProgress, step: ActiveStep
   const { db, crash } = deps;
   switch (step.kind) {
     case "reserve_sandbox": {
-      const recipeHash = (await loadRepoRecipe(db, p.job.repo))?.recipe?.hash ?? null;
-      if ((await recordTurnFact(db, p, { kind: "sandbox_reserved", name: step.name, recipeHash })) === "recorded") await crash("after-reserve");
+      const baseBranch = await repoDefaultBranch(db, p.job.repo);
+      if (baseBranch === null) throw new Refused(`${p.job.repo} is not registered`);
+      const read = await loadRepoRecipe(db, p.job.repo);
+      // The owner just changed the branch, and its recipe is still being read. Pinning the old branch's recipe would set up the wrong one.
+      if (read && read.branch !== baseBranch) throw new Error(`the recipe of ${p.job.repo} is not read on ${baseBranch} yet`);
+      const recipeHash = read?.recipe?.hash ?? null;
+      if ((await recordTurnFact(db, p, { kind: "sandbox_reserved", name: step.name, recipeHash, baseBranch })) === "recorded") await crash("after-reserve");
       return;
     }
     case "attach_sandbox": {

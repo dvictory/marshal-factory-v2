@@ -1,0 +1,12 @@
+# Optional. Puts the dashboard behind HTTPS, for browsers outside the LAN or for webhooks.
+# Bind the host's own address: the egress gateway already listens on ports 80 and 443 of the sandbox bridge.
+{
+	default_bind 192.0.2.10
+}
+
+factory.example.com {
+	reverse_proxy 127.0.0.1:3000 {
+		# Live feeds are server-sent events.
+		flush_interval -1
+	}
+}

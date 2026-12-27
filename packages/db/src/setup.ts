@@ -27,7 +27,7 @@ export async function loadSetupFacts(db: Queryable, keys: SealingKeys, serverKey
     passkey: passkey.length > 0,
     keyBackedUp: keyBackup !== null,
     gitHubApp: app !== null,
-    webhookSecret: secret !== null,
+    webhookReady: secret !== null,
     providerConnected: connections.length > 0,
     serverKey,
     baseSnapshot: baseSnapshotPhase(overview?.state ?? null),
